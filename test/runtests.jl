@@ -79,8 +79,8 @@ end
     @test norm(∇r_symbolic(p0)-∇r(p0)) < 1e-12
 
     # test Jacobian (Hessian) across an evaluation sequence to verify correct cache usage. 
-    log_gradient = System(differentiate(log(h_symbolic), [a, b]), variables=[a, b])
-    log_hessian = System(vec(differentiate(log_gradient.expressions, [a, b])), variables=[a, b])
+    symbolic_log_gradient = System(differentiate(log(h_symbolic), [a, b]), variables=[a, b])
+    symbolic_log_hessian = System(vec(differentiate(symbolic_log_gradient.expressions, [a, b])), variables=[a, b])
     for start in ([0.3, -0.7], ComplexF64[0.2+0.3im, -0.4+0.1im])
         reset_fiber_cache!(h)
         nearby = start + [1e-3, -2e-3]
@@ -90,13 +90,13 @@ end
         for point in (start, nearby, nearby), offset in (nothing, ComplexF64[0.1, -0.2])
             fill!(u, ComplexF64(NaN))
             fill!(U, ComplexF64(NaN))
-            ProjectedHypersurfaces.gradient_and_hessian!(u, U, h, point, offset)
-            expected_gradient = log_gradient(point)
+            ProjectedHypersurfaces.log_gradient_and_hessian!(u, U, h, point, offset)
+            expected_gradient = symbolic_log_gradient(point)
             if !isnothing(offset)
                 expected_gradient -= offset
             end
             @test u ≈ expected_gradient atol = 1e-11
-            @test U ≈ reshape(log_hessian(point), 2, 2) atol = 1e-10
+            @test U ≈ reshape(symbolic_log_hessian(point), 2, 2) atol = 1e-10
         end
     end
 
@@ -132,26 +132,78 @@ end
 
     # Test that the expansion of start solutions works
     ∇r = RoutingGradient(r)
-    MS, H, S0, rhs0, k = ProjectedHypersurfaces._setup_monodromy_solver(∇r)
+    MS, H, S0, rhs0 = ProjectedHypersurfaces._setup_monodromy_solver(∇r)
+    k = size(∇r, 2)
     @test length(MS.trackers) == 1
+    flow_points = vec([collect(p) for p in Iterators.product(-5.0:5.0, -5.0:5.0)])
+    newton_points = [10 .* p for p in flow_points]
+    original_points = deepcopy((flow_points, newton_points))
     S0, new_pts = ProjectedHypersurfaces._expand_start_solutions(
-        ∇r, H, S0, rhs0, k;
-        start_grid_width=10,
-        start_grid_stepsize=1,
+        ∇r, H, S0, rhs0;
+        flow_start_points=flow_points,
+        newton_start_points=newton_points,
     )
+    @test (flow_points, newton_points) == original_points
     @test length(S0) >= 5 # should find at least five new points (one for each local maximum)
+    @test !isempty(new_pts)
     @test all(norm(∇r(z)) < 1e-12 for z in new_pts) # all new points are routing points
     @test all(norm(∇r(z)-rhs0) < 1e-12 for z in S0) # all points are traced to solutions of ∇r=rhs0
 
+    # Either expansion stage can be disabled independently with an empty list.
+    S1, pts = ProjectedHypersurfaces._expand_start_solutions(
+        ∇r, H, S0, rhs0;
+        flow_start_points=[], newton_start_points=[], verbose=false,
+    )
+    @test S1 === S0
+    @test isempty(pts)
+
+    S1, pts = ProjectedHypersurfaces._expand_start_solutions(
+        ∇r, H, S0[1:1], rhs0;
+        flow_start_points=[], newton_start_points=S0[2:2], verbose=false,
+    )
+    @test length(S1) == 2
+    @test isempty(pts)
+    @test all(norm(∇r(z)-rhs0) < 1e-12 for z in S1)
+
+    flow_point = [real.(first(new_pts))]
+    S1, pts = ProjectedHypersurfaces._expand_start_solutions(
+        ∇r, H, Vector{ComplexF64}[], rhs0;
+        flow_start_points=flow_point, newton_start_points=[], verbose=false,
+    )
+    @test !isempty(S1)
+    @test length(pts) == 1
+    @test all(norm(∇r(z)-rhs0) < 1e-12 for z in S1)
+    @test norm(∇r(only(pts))) < 1e-12
+
+    for (flow, newton) in ((flow_point, []), ([], flow_point))
+        S1, pts = ProjectedHypersurfaces._expand_start_solutions(
+            ∇r, H, Vector{ComplexF64}[], zeros(k);
+            flow_start_points=flow, newton_start_points=newton,
+            monodromy_at_zero=true, verbose=false,
+        )
+        @test length(S1) == length(pts) == 1
+        @test norm(∇r(only(S1))) < 1e-12
+    end
+
+    @test_throws DimensionMismatch ProjectedHypersurfaces._expand_start_solutions(
+        ∇r, H, S0, rhs0;
+        flow_start_points=[zeros(k-1)], newton_start_points=[], verbose=false,
+    )
+    @test_throws DimensionMismatch ProjectedHypersurfaces._expand_start_solutions(
+        ∇r, H, S0, rhs0;
+        flow_start_points=[], newton_start_points=[zeros(k+1)],
+        verbose=false,
+    )
+
     # Check critical points
     options = MonodromyOptions(target_solutions_count=2)
-    routing_result = critical_points(r, start_grid_width=0, options=options)
+    routing_result = critical_points(r, flow_start_points=[], newton_start_points=[], options=options)
     @test routing_result isa RoutingPointsResult
     @test all(norm(evaluate(∇r, z, zeros(ComplexF64, size(∇r, 1)))) < 1e-12 for z in routing_points(routing_result))
     @test all(norm.(∇r_symbolic.(complex_critical_points(routing_result))) .< 1e-12)
 
     # Test that trying to fix a seed via keyword (deprecated) gives an error
-    @test_throws MethodError critical_points(r, start_grid_width=0, options=options, seed=0x12345678)
+    @test_throws MethodError critical_points(r, flow_start_points=[], newton_start_points=[], options=options, seed=0x12345678)
 
 end;
 
@@ -190,7 +242,7 @@ end;
 
     # Check critical points
     options = MonodromyOptions(target_solutions_count=2)
-    routing_result = critical_points(r, start_grid_width=0, options=options)
+    routing_result = critical_points(r, flow_start_points=[], newton_start_points=[], options=options)
     @test all(norm.(∇r_symbolic.(solutions(result(routing_result)))) .< 1e-12)
 
 end;
@@ -221,7 +273,7 @@ end;
 
     # Check critical points
     options = MonodromyOptions(target_solutions_count=2)
-    routing_result = critical_points(r, start_grid_width=0, options=options)
+    routing_result = critical_points(r, flow_start_points=[], newton_start_points=[], options=options)
     @test all(norm.(∇r_symbolic.(solutions(result(routing_result)))) .< 1e-12)
 
 end
@@ -435,18 +487,18 @@ end
     log_abs_h = p -> log(abs(p[1]^2 - 4*p[2]))
     direction = h.PWS.L.direction
     C = log(abs(direction[1]^2))
-    @test h(pt) + C - log_abs_h(pt) |> abs < 1e-6
+    @test log_evaluate(h, pt) + C - log_abs_h(pt) |> abs < 1e-6
 
     # Test the gradient 
     pt = [3, 2]
     ∇log_abs_h = p -> [(2 * p[1])/(p[1]^2 - 4 * p[2]), -4/(p[1]^2 - 4 * p[2])]
-    @test gradient(h, pt) - ∇log_abs_h(pt) |> norm < 1e-6
+    @test log_gradient(h, pt) - ∇log_abs_h(pt) |> norm < 1e-6
 
     # Test the Hessian
     pt = [11, 7]
     Hess_log_abs_h = p -> [[2/(p[1]^2 - 4*p[2]) - 4*p[1]^2/(p[1]^2 - 4*p[2])^2 8*p[1]/(p[1]^2 - 4*p[2])^2];
         [8*p[1]/(p[1]^2 - 4*p[2])^2 -16/(p[1]^2 - 4*p[2])^2]]
-    @test Hess_log_abs_h(pt) - ProjectedHypersurfaces.gradient_and_hessian(h, pt)[2] |> norm < 1e-6
+    @test Hess_log_abs_h(pt) - log_hessian(h, pt) |> norm < 1e-6
 
 end
 @testset "Noninjective projection" begin
@@ -459,8 +511,8 @@ end
 
     @test degree(h) == 1 # the downstairs degree should be 1
 
-    # h(y,z) = y (up to a constant) so gradient(h, [y, z]) = [1/y, 0]
-    @test gradient(h, [2, 3]) - [1/2, 0] |> norm < 1e-6
+    # h(y,z) = y (up to a constant) so log_gradient(h, [y, z]) = [1/y, 0]
+    @test log_gradient(h, [2, 3]) - [1/2, 0] |> norm < 1e-6
 
 end
 
@@ -536,11 +588,11 @@ end
 
     p = [1, 0] # point with singular witness point
 
-    @test h(p) |> abs < 1e-12
+    @test log_evaluate(h, p) |> abs < 1e-12
     @test h.PWS.tracker.state.singular
     @test !h.GC.fiber_valid
 
-    @test all(isnan, gradient(h, p))
+    @test all(isnan, log_gradient(h, p))
 
 
 end
@@ -556,7 +608,7 @@ end
 
     # When we move the line to pass through (1,1), one witness point goes to infinity
     # The single reamining witness point is not enough for valuation
-    @test isnan(h([1, 1])) 
+    @test isnan(log_evaluate(h, [1, 1]))
     @test count(h.PWS.track_report) == 1
     @test !h.GC.fiber_valid
 
