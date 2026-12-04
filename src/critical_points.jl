@@ -22,7 +22,8 @@ Start solutions are first collected by applying Newton's method to ``∇r = rhs0
 - `flow_start_points`: list of real vectors of length `k` for gradient flow (default: 100 independent standard normal points). Pass `[]` to skip gradient flow.
 - `newton_start_points`: list of vectors of length `k` for Newton's method (default: 10 independent standard normal points). Pass `[]` to skip Newton's method.
 - `monodromy_at_zero = false`: run monodromy at the right-hand side ``0`` instead of a random one.
-- `options`: `MonodromyOptions` for the monodromy solver.
+- `max_loops_no_progress = 15`: maximum number of consecutive monodromy loops generated without finding new solutions when using the default monodromy options.
+- `options`: `MonodromyOptions` for the monodromy solver. If supplied explicitly, these options take precedence over `max_loops_no_progress`.
 
 # Example
 ```julia
@@ -38,9 +39,10 @@ function critical_points(
     flow_start_points = [randn(nvariables(r)) for _ in 1:100],
     newton_start_points = [randn(nvariables(r)) for _ in 1:10],
     monodromy_at_zero = false,
+    max_loops_no_progress = 15,
     options = MonodromyOptions(
         parameter_sampler = p -> 10 .* randn(ComplexF64, length(p)),
-        max_loops_no_progress = 15
+        max_loops_no_progress = max_loops_no_progress
     ),
 )
 
