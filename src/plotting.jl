@@ -184,17 +184,6 @@ function generate_plot(
     ylims = nothing
 )
 
-    if isnothing(xlims)
-        xs = first.(routing_points)
-        xlims = (minimum(xs) - 1, maximum(xs) + 1)
-    end 
-    if isnothing(ylims)
-        ys = last.(routing_points)
-        ylims = (minimum(ys) - 1, maximum(ys) + 1)
-    end
-
-
-    ∇r = RoutingGradient(r)
 
     has_root_count_source = !isnothing(root_count_fn) || !isnothing(root_counting_system)
     should_annotate = isnothing(annotate_root_counts) ? has_root_count_source : annotate_root_counts
@@ -225,6 +214,22 @@ function generate_plot(
             end
         end
     end
+
+    if nvariables(r) != 2
+        @warn "Plotting is only supported for two-dimensional parameter spaces."
+        return nothing
+    end
+
+    if isnothing(xlims)
+        xs = first.(routing_points)
+        xlims = (minimum(xs) - 1, maximum(xs) + 1)
+    end
+    if isnothing(ylims)
+        ys = last.(routing_points)
+        ylims = (minimum(ys) - 1, maximum(ys) + 1)
+    end
+
+    ∇r = RoutingGradient(r)
 
     Δx = xlims[2] - xlims[1]
     Δy = ylims[2] - ylims[1]

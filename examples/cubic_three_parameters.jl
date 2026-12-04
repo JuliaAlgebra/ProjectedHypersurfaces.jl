@@ -42,5 +42,3 @@ println()
 generate_plot(r, routing_result, roadmap;
     root_counting_system=System([x^3 + a * x^2 + b * x + γ], variables=[x], parameters=[a; b; γ])
 )
-
-savefig("./figures/testcubic.pdf")
