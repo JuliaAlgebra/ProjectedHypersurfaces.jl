@@ -1,33 +1,54 @@
 using Random, Plots, LinearAlgebra, ProjectedHypersurfaces
 
-mkpath("./results/quadratic");
+mkpath("./results/levins_culver");
 
 Random.seed!(1234)
 
 # Incidence variety of the discriminant
 @var y z α β γ δ
-steady_state = [β*y*(1-y)-γ*y;
-δ*z*(1-y-z)-β*y*z-α*z]
-Jac = differentiate(steady_state, [y,z])
-detJac = det(Jac)
-F = System([steady_state; detJac], variables = [α; β; γ; δ; y;z])
+steady_state = [β*y*(1-y)-γ*y; δ*z*(1-y-z)-β*y*z-α*z]
+F_radical = System([z*β*δ - z*γ*δ;
+  y*β^2 - y*β*γ + y*β*δ - y*γ*δ + α*β - α*γ - β*δ + γ*δ;
+  y*α*β - y*β*δ - α*β + α*γ + β*δ - γ*δ;
+  y*z*β + y*z*δ + z^2*δ + z*α - z*δ;
+  y^2*β - y*β + y*γ;
+  y*z*δ^2 + z^2*δ^2 + z*α*δ - z*δ^2;
+  y*z*α*γ - y*z*γ^2 - z^2*γ*δ - z*α*γ + z*γ*δ;
+  z*α^2*β - z*α^2*γ + z*α*β^2 - 2*z*α*β*γ + z*α*γ^2],variables = [α; β; γ; δ; y;z]);
 
+
+F_sq = System(RandomizedSystem(F_radical, 3)([α; β; γ; δ; y;z]), variables = [α; β; γ; δ; y;z])
+
+Jac = differentiate(steady_state, [y,z]);
+F = System([steady_state; det(Jac)], variables = [α; β; γ; δ; y;z]);
 
 # Set up projected hypersurface
-h = ProjectedHypersurface(F, [α, β, γ, δ])
+h_sq = ProjectedHypersurface(F_sq, [α, β, γ, δ])
 
-# Degree of the discriminant
-d = degree(h)
+sort(log.(norm.(F.(h_sq.PWS.W)))) |> plot
+
+PWS_new = PseudoWitnessSet(F_sq, 2, filter_condition = (pt -> norm(F(pt)) < 1e-4))
+
+h = ProjectedHypersurface(F, [α; β; γ; δ]; PWS=PWS_new)
+degree(h)
+trace_test(h)
 println("Degree of discriminant: $d")
 
-# Pick a center for the routing function
-c = [13, 2, 0.5, 7]
+r = RoutingFunction(h; c=[0.02,0.2,0.3,0.9]) # add extra boundaries g = [a,b, b-0.5])
 
-# Set up the routing function gradient
-r = RoutingFunction(h; c=c)
+∇r = RoutingGradient(r);
+
+FP_levins_culver = System(steady_state, variables = [y;z], parameters = [α; β; γ; δ]);
+
+# Certified real root count at a parameter point
+lc_root_count_fn = pt -> begin
+    solutions = HomotopyContinuation.solve(FP_levins_culver; target_parameters = pt)
+    certificate = certify(FP_levins_culver, solutions; target_parameters = pt)
+    ndistinct_real_certified(certificate)
+end
 
 # Find the complex critical points 
-# pts = read_solutions("./results/quadratic/routing_points.txt") |> real
+#pts = read_solutions("./results/levins_culver/routing_points.txt") |> real
 routing_result = critical_points(r)
 pts = routing_points(routing_result)
 res = result(routing_result)
