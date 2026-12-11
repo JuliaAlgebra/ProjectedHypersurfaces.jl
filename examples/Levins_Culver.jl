@@ -1,6 +1,6 @@
 using Random, Plots, LinearAlgebra, ProjectedHypersurfaces
 
-mkpath("./results/levins_culver");
+mkpath("./results/levins_culver_wg");
 
 Random.seed!(1234)
 
@@ -25,16 +25,17 @@ F = System([steady_state; det(Jac)], variables = [α; β; γ; δ; y;z]);
 # Set up projected hypersurface
 h_sq = ProjectedHypersurface(F_sq, [α, β, γ, δ])
 
-sort(log.(norm.(F.(h_sq.PWS.W)))) |> plot
+sort(log10.(norm.(F.(h_sq.PWS.W)))) |> plot
 
-PWS_new = PseudoWitnessSet(F_sq, 2, filter_condition = (pt -> norm(F(pt)) < 1e-4))
+PWS_new = PseudoWitnessSet(F_sq, 4, filter_condition = (pt -> norm(F(pt)) < 1e-7))
 
 h = ProjectedHypersurface(F, [α; β; γ; δ]; PWS=PWS_new)
-degree(h)
+d =degree(h)
 trace_test(h)
 println("Degree of discriminant: $d")
 
-r = RoutingFunction(h; c=[0.02,0.2,0.3,0.9]) # add extra boundaries g = [a,b, b-0.5])
+interpolate(h)
+r = RoutingFunction(h; c=[0.02,0.2,0.3,0.9], g = [β,γ,α,δ,β-γ,δ-α,β-δ-γ+α,β+δ-γ-α,δ*γ-β*α,β^2-β*γ-δ*γ+β*α,2*β^2-2*β*γ-δ*γ+β*α ])
 
 ∇r = RoutingGradient(r);
 
@@ -54,10 +55,10 @@ pts = routing_points(routing_result)
 res = result(routing_result)
 mon_res = monodromy_result(routing_result)
 
-write_parameters("./results/levins_culver/monodromy_parameters.txt", parameters(mon_res))
-write_solutions("./results/levins_culver/monodromy_result.txt", solutions(mon_res))
-write_solutions("./results/levins_culver/result.txt", solutions(res))
-write_solutions("./results/levins_culver/routing_points.txt", pts)
+write_parameters("./results/levins_culver_wg/monodromy_parameters.txt", parameters(mon_res))
+write_solutions("./results/levins_culver_wg/monodromy_result.txt", solutions(mon_res))
+write_solutions("./results/levins_culver_wg/result.txt", solutions(res))
+write_solutions("./results/levins_culver_wg/routing_points.txt", pts)
 
 # Connect the critical points
 roadmap = gradient_roadmap(r, routing_result)
@@ -69,5 +70,5 @@ println("Indicies: $(idx)")
 println("Failed info: $(failures)")
 println()
 
-write("./results/levins_culver/connected_components.txt", string(G))
+write("./results/levins_culver_wg/connected_components.txt", string(G))
 
