@@ -7,7 +7,7 @@
 # need the Jacobian and second order Taylor coefficients of F.
 mutable struct GradientCache{T}
     line_hypersurface_intersections::Vector{Vector{T}}
-    F::InterpretedSystem
+    F::DerivativeSystem
     x::Vector{T} # ambient point [p + t * b; u]
     residual::Vector{T} # F(x)
     Jx::Matrix{T} # Jacobian of F at x
@@ -49,7 +49,7 @@ function GradientCache(PWS)
     # The restricted tracker stores [t; u], so each tracked point has length n - k + 1.
     GradientCache{ComplexF64}(
         [zeros(ComplexF64, N) for _ in 1:d],
-        InterpretedSystem(PWS.F),
+        DerivativeSystem(PWS.F),
         zeros(ComplexF64, n),
         zeros(ComplexF64, N),
         zeros(ComplexF64, N, n),
