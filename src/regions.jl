@@ -14,7 +14,7 @@ export Region,
     euler_characteristic,
     number
 
-export membership, routing_function
+export membership, routing_function, sample_point, region_samples
 
 ### This is adapted from https://github.com/JuliaAlgebra/HypersurfaceRegions.jl/blob/main/src/partition.jl
 
@@ -173,6 +173,16 @@ Return the Euler characteristic `∑ᵢ (-1)^μᵢ` of the region `C`.
 euler_characteristic(C::Region) = C.χ
 
 @doc raw"""
+    sample_point(C::Region)
+
+Return a point of the region `C`: a routing point of index 0 if there is one.
+"""
+function sample_point(C::Region)
+    i = findfirst(==(0), C.morse_indices)
+    C.routing_points[something(i, 1)]
+end
+
+@doc raw"""
     number(C::Region)
 
 Return the number identifying the region `C` within its roadmap.
@@ -267,6 +277,13 @@ Return a symbolic status code for a gradient roadmap. It can take two values:
 
 """
 return_code(R::GradientRoadmap) = R.return_code
+
+@doc raw"""
+    region_samples(R::GradientRoadmap)
+
+Return one point of each region, in the order of [`regions`](@ref). See [`sample_point`](@ref).
+"""
+region_samples(R::GradientRoadmap) = map(sample_point, regions(R))
 
 @doc raw"""
     nregions(R::GradientRoadmap)
@@ -366,6 +383,7 @@ function gradient_roadmap(
                 epsilon,
                 reltol,
                 abstol,
+                _region_guard(r, crit_pts[i]),
             )
             if isempty(failed_info_pos)
                 Graphs.add_edge!(graph, pair_pos[1], pair_pos[2])
@@ -385,6 +403,7 @@ function gradient_roadmap(
                 -epsilon,
                 reltol,
                 abstol,
+                _region_guard(r, crit_pts[i]),
             )
 
             if isempty(failed_info_neg)
@@ -415,6 +434,7 @@ function gradient_roadmap(
                     epsilon,
                     reltol,
                     abstol,
+                    _region_guard(r, crit_pts[i]),
                 )
                 if isempty(failed_info)
                     Graphs.add_edge!(graph, pair[1], pair[2])
@@ -437,6 +457,7 @@ function gradient_roadmap(
                     -epsilon,
                     reltol,
                     abstol,
+                    _region_guard(r, crit_pts[i]),
                 )
                 if isempty(failed_info)
                     Graphs.add_edge!(graph, pair[1], pair[2])
@@ -524,8 +545,10 @@ function membership(
     # flatten the routing points of all regions into a single list
     all_routing_points = reduce(vcat, routing_points(C) for C in regions)
 
-    routing_point_index, _ =
-        limit_critical_point(ode_log!, Float64.(p), all_routing_points, reltol, abstol)
+    start = Float64.(p)
+    routing_point_index, _ = limit_critical_point(
+        ode_log!, start, all_routing_points, reltol, abstol, _region_guard(r, start),
+    )
 
     if routing_point_index == -1
         return nothing

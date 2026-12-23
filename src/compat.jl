@@ -36,7 +36,8 @@ end
     _witness_subspace(W) = W.slice
     _witness_points(W) = solutions(W)
     _decompose_witness_set(W) = HC.components(HC.decompose(W))
-    _nsingular(result) = count(HC.is_singular, HC.path_results(result))
+    _singular_solutions(result) =
+        [HC.solution(r) for r in HC.path_results(result) if HC.is_singular(r)]
 
     ## Tracking of the pseudo-witness fibre
 
@@ -128,7 +129,7 @@ else
     _witness_subspace(W) = W.L
     _witness_points(W) = W.R isa Vector{PathResult} ? solutions(W.R) : W.R
     _decompose_witness_set(W) = HC.decompose(W)
-    _nsingular(result) = nsingular(result)
+    _singular_solutions(result) = HC.solution.(HC.singular(result))
 
     ## Tracking of the pseudo-witness fibre
 

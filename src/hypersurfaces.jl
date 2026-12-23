@@ -31,6 +31,7 @@ function ProjectedHypersurface(
     start_system_for_PWS::Symbol = :polyhedral,
     compile::Union{Bool,Symbol} = :mixed,
     seed::Union{Integer,Nothing} = nothing,
+    check_reduced::Bool = true,
 )
     isnothing(seed) || Random.seed!(seed)
 
@@ -40,7 +41,8 @@ function ProjectedHypersurface(
     k = length(projection_vars)
     if isnothing(PWS)
         PWS = PseudoWitnessSet(F_ordered, k; start_system = start_system_for_PWS, compile = compile,
-                               threading = isnothing(seed) && Threads.nthreads() > 1)
+                               threading = isnothing(seed) && Threads.nthreads() > 1,
+                               check_reduced = check_reduced)
     end
     GC = GradientCache(PWS)
 

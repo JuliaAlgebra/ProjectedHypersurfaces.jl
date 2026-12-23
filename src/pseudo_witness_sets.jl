@@ -58,6 +58,8 @@ Optional inputs:
 
 - `linear_subspace_codim`: The codimension of the linear space used for the witness set. Defaults to `n - length(F)`.
 - `L`: The linear space used for the witness set. Should be the preimage under $\pi$ of a linear subspace in $\mathbb{C}^k$.
+- `check_reduced = true`: throw an error if the incidence variety has a component of higher multiplicity.
+  With `false` only a warning is shown, and the component is ignored.
 - `filter_condition`: A function that takes a point in $\mathbb{C}^{n}$ and returns a boolean. If provided, only points 
 in the pseudo-witness set that satisfy this condition will be included. Can be used to filter out irrelevant irreducible components.
 
@@ -70,7 +72,8 @@ function PseudoWitnessSet(
     compile::Union{Bool,Symbol} = :mixed,
     filter_condition::Union{Function,Nothing} = nothing,
     generic_witness_set::Union{WitnessSet,Nothing} = nothing,
-    threading::Bool = Threads.nthreads() > 1
+    threading::Bool = Threads.nthreads() > 1,
+    check_reduced::Bool = true
 )
     
     n = size(F, 2)
@@ -80,9 +83,17 @@ function PseudoWitnessSet(
         L_generic = rand_subspace(size(F, 2); codim = k - 1)
         generic_witness_result = HC.solve(F; target_subspace = L_generic, start_system, threading)
 
-        # Check for singular solutions
-        if _nsingular(generic_witness_result) > 0
-            @warn "Irreducible component of higher multiplicity detected in the incidence variety."
+        # Singular solutions on a generic slice come from components of higher multiplicity.
+        # They are not among the witness points, so their part of the hypersurface is missed.
+        singular_points = _singular_solutions(generic_witness_result)
+        if !isnothing(filter_condition)
+            singular_points = filter(filter_condition, singular_points)
+        end
+        if !isempty(singular_points)
+            message = "Irreducible component of higher multiplicity detected in the incidence variety."
+            check_reduced && error(message * " Its part of the hypersurface would be missed. " *
+                  "Make the equations reduced, or pass `check_reduced = false` to continue without it.")
+            @warn message
         end
 
         # Generic witness points (filter out the relevant if a filter condition is provided)

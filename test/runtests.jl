@@ -535,14 +535,16 @@ end
     Random.seed!(12345)
     @var a b x
     F = System([(x - a) * (x - b); 2 * x - (a + b)], variables=[a, b, x])
-    @test_throws "No witness points found." PseudoWitnessSet(F, 2)
+    @test_throws "higher multiplicity" PseudoWitnessSet(F, 2)
+    @test_throws "No witness points found." PseudoWitnessSet(F, 2; check_reduced=false)
 end
 
 @testset "Multiplicity detection" begin
     Random.seed!(12345)
     @var a, b, x
     F = System([a^2 - 4*b, (x - a + 1)^2 * (x - a)], variables=[a, b, x])
-    @test_logs (:warn, "Irreducible component of higher multiplicity detected in the incidence variety.") match_mode=:any PseudoWitnessSet(F, 2)
+    @test_throws "higher multiplicity" PseudoWitnessSet(F, 2)
+    @test_logs (:warn, "Irreducible component of higher multiplicity detected in the incidence variety.") match_mode=:any PseudoWitnessSet(F, 2; check_reduced=false)
 end
 
 @testset "Trace test" begin
@@ -677,4 +679,31 @@ end
     ENV["GKSwstype"] = "100"
     disc(a, b) = a^2 - 4b
     @test !isnothing(generate_plot(r, result, roadmap; h=disc, contour_stepsize=0.5))
+end
+
+@testset "Gradient flow stays in its region" begin
+    Random.seed!(1)
+    @var a b x
+    F = System([x^2 + a * x + b; 2x + a], variables=[a, b, x])
+    r = RoutingFunction(ProjectedHypersurface(F, [a, b]); c=[13, 2])
+
+    phase(p) = ProjectedHypersurfaces._phase(r, p)
+    @test real(phase([0.0, 1.0]) * conj(phase([1.0, 5.0]))) > 0
+    @test real(phase([0.0, 1.0]) * conj(phase([0.0, -1.0]))) < 0
+
+    # a vector field pointing across the discriminant a^2 = 4b
+    prob = ProjectedHypersurfaces.SciMLBase.ODEProblem((u, p, t) -> [0.0, -1.0], [0.0, 1.0], (0.0, 3.0))
+    guard = ProjectedHypersurfaces._region_guard(r, [0.0, 1.0])
+    sol = with_logger(NullLogger()) do
+        ProjectedHypersurfaces.DE.solve(prob; isoutofdomain=guard)
+    end
+    @test all(u -> u[2] > 0, sol.u)
+
+    result = with_logger(NullLogger()) do
+        critical_points(r; verbose=false)
+    end
+    roadmap = gradient_roadmap(r, result; verbose=false)
+    samples = region_samples(roadmap)
+    @test length(samples) == nregions(roadmap) == 2
+    @test [number(membership(p, roadmap)) for p in samples] == 1:2
 end
