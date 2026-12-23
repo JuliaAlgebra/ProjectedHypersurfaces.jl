@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   test:
-    name: Tests (Julia 1.12, Ubuntu)
+    name: Tests (Julia 1.13, Ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -41,7 +41,7 @@ jobs:
       - name: Set up Julia
         uses: julia-actions/setup-julia@v2
         with:
-          version: "1.12"
+          version: "1.13"
 
       - name: Set depot path
         run: echo "JULIA_DEPOT_PATH=${{ github.workspace }}/.julia" >> $GITHUB_ENV
@@ -50,9 +50,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.JULIA_DEPOT_PATH }}
-          key: ${{ runner.os }}-julia1.12-${{ hashFiles('Project.toml', 'Manifest.toml') }}
+          key: ${{ runner.os }}-julia1.13-${{ hashFiles('Project.toml', 'Manifest.toml') }}
           restore-keys: |
-            ${{ runner.os }}-julia1.12-
+            ${{ runner.os }}-julia1.13-
 
       - name: Instantiate and precompile
         run: |
