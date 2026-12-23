@@ -1,9 +1,19 @@
 module ProjectedHypersurfaces
-using HomotopyContinuation, LinearAlgebra, OrdinaryDiffEq, SciMLBase, ProgressMeter
+using HomotopyContinuation, LinearAlgebra, ProgressMeter
+# `import` rather than `using`: the SciML packages export their own `solve`, which would
+# make `solve` ambiguous and hide HomotopyContinuation's from users of this package.
+import OrdinaryDiffEq, SciMLBase
 import Graphs
 
 const HC = HomotopyContinuation
 const DE = OrdinaryDiffEq
+
+# Extend these instead of defining separate functions of the same name, so that they keep
+# working on the types of HomotopyContinuation.
+import HomotopyContinuation: decompose, degree, membership, system, trace_test
+@static if isdefined(HomotopyContinuation, :track!)
+    import HomotopyContinuation: track!
+end
 
 import HomotopyContinuation.evaluate!
 import HomotopyContinuation.evaluate_and_jacobian!

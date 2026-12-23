@@ -1,6 +1,6 @@
 ### This is from https://github.com/JuliaAlgebra/HypersurfaceRegions.jl/blob/main/src/path_tracking.jl
 
-# define the gradient ascend ode
+# define the gradient ascent ode
 function set_up_ode(r)
 
     function ode_log!(u, dy, y, p, t)
@@ -122,7 +122,7 @@ function limit_critical_point(
 
 
         # second try
-        # decrease time since the solution deverges
+        # decrease time since the solution diverges
     else
         t_max = 10^4
         critical_point_index, retcode =
@@ -139,7 +139,7 @@ function limit_critical_point(
             ]
         else
             # third try
-            # decrease time since the solution deverges
+            # decrease time since the solution diverges
             t_max = 10^2
             critical_point_index, retcode = limit_critical_point_fixed_time(
                 ode_log!,

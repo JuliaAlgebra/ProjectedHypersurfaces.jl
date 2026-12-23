@@ -148,9 +148,22 @@ function _annotate_root_counts!(
 end
 
 
+@doc raw"""
+    generate_plot(r::RoutingFunction, result::RoutingPointsResult, roadmap::GradientRoadmap; kwargs...)
+    generate_plot(r, routing_points, partition, morse_indices; kwargs...)
 
+Plot contours of the routing function, the flows leaving the routing points of positive
+index, and the routing points. Only two-dimensional parameter spaces are supported; for
+other dimensions a warning is shown and `nothing` is returned.
 
+Some keyword arguments:
 
+- `h`: a function `h(x, y)` defining the hypersurface; if given, its zero set is drawn.
+- `xlims`, `ylims`: the plotted window (default: around the routing points).
+- `plot_contour = true`, `contour_stepsize = 0.01`, `contour_levels = 50`.
+- `root_counting_system` or `root_count_fn`: annotate each routing point with a number of
+  real solutions.
+"""
 function generate_plot(
     r::RoutingFunction,
     routing_points::AbstractVector{<:AbstractVector{<:Real}},
