@@ -111,8 +111,29 @@ function _routing_track(∇r, x0, p, q; max_steps = 2_000, min_step = 1e-10, tol
     success ? x : nothing
 end
 
-function _routing_track_all(∇r, starts, p, q)
-    endpoints = [_routing_track(∇r, x, p, q) for x in starts]
+# Apply `f(∇r, x)` to all `items`, using one of the `workers` (copies of `∇r`) per task.
+function _parallel_map(f, workers, items)
+    length(workers) == 1 && return [f(only(workers), x) for x in items]
+    out = Vector{Any}(undef, length(items))
+    next = Threads.Atomic{Int}(1)
+    @sync for ∇r in workers
+        Threads.@spawn while true
+            i = Threads.atomic_add!(next, 1)
+            i > length(items) && break
+            out[i] = f(∇r, items[i])
+        end
+    end
+    out
+end
+
+function _routing_workers(∇r, threading)
+    threading || return [∇r]
+    [∇r; [RoutingGradient(_worker_copy(∇r.r)) for _ = 2:Threads.nthreads()]]
+end
+
+function _routing_track_all(∇r, starts, p, q; threading = false)
+    workers = _routing_workers(∇r, threading && length(starts) > 1)
+    endpoints = _parallel_map((∇w, x) -> _routing_track(∇w, x, p, q), workers, starts)
     RoutingPathResult(
         Vector{ComplexF64}[x for x in endpoints if !isnothing(x)],
         Vector{ComplexF64}(q),
@@ -120,7 +141,7 @@ function _routing_track_all(∇r, starts, p, q)
 end
 
 # Monodromy for ∇r(x) = rhs: track the known solutions along random loops in rhs-space.
-function _routing_monodromy(∇r, S0, rhs0, options)
+function _routing_monodromy(∇r, S0, rhs0, options; threading = false)
     base = Vector{ComplexF64}(rhs0)
     found = Vector{ComplexF64}[]
     add!(x) =
@@ -136,20 +157,27 @@ function _routing_monodromy(∇r, S0, rhs0, options)
         isnothing(options.parameter_sampler) ? 10 .* randn(ComplexF64, length(base)) :
         Vector{ComplexF64}(options.parameter_sampler(base))
 
+    workers = _routing_workers(∇r, threading)
     loops_without_progress = 0
     while !isempty(found) &&
           !target_reached() &&
           loops_without_progress < options.max_loops_no_progress
         q1, q2 = sample(), sample()
+        function loop(∇w, x)
+            y = _routing_track(∇w, x, base, q1)
+            isnothing(y) && return nothing
+            y = _routing_track(∇w, y, q1, q2)
+            isnothing(y) && return nothing
+            _routing_track(∇w, y, q2, base)
+        end
+
         progress = false
-        for x in copy(found)
-            y = _routing_track(∇r, x, base, q1)
-            isnothing(y) && continue
-            y = _routing_track(∇r, y, q1, q2)
-            isnothing(y) && continue
-            y = _routing_track(∇r, y, q2, base)
-            isnothing(y) && continue
-            progress |= add!(y)
+        # with a target count, work in small batches so that we can stop early
+        batch = isnothing(options.expected) ? length(found) : length(workers)
+        for starts in collect(Iterators.partition(copy(found), batch))
+            for y in _parallel_map(loop, workers, starts)
+                isnothing(y) || (progress |= add!(y))
+            end
             target_reached() && break
         end
         loops_without_progress = progress ? 0 : loops_without_progress + 1

@@ -58,6 +58,8 @@ end
         FiberTracker(system, HC.Tracker(H))
     end
 
+    const _SOLVE_LOCK = ReentrantLock()
+
     # Fills `dest` and `report`; returns whether all paths succeeded and ended at regular points.
     function _track_paths!(dest, report, fiber::FiberTracker, starts, p_start, p_target)
         HC.retarget_homotopy!(fiber.tracker.homotopy, p_start, p_target)
@@ -84,7 +86,8 @@ end
     end
 
     function _track_with_solve!(dest, report, fiber::FiberTracker, starts, p_start, p_target)
-        result = HC.solve(
+        # `solve` builds symbolic objects, which must not happen on two threads at once
+        result = @lock _SOLVE_LOCK HC.solve(
             fiber.system,
             [copy(s) for s in starts];
             start_parameters = ComplexF64.(p_start),
@@ -113,9 +116,11 @@ end
     # implemented in `routing_solver_v3.jl`
 
     _monodromy_solver(H, options) = options
-    _monodromy(options, H, S0, rhs0; kwargs...) = _routing_monodromy(H.∇r, S0, rhs0, options)
+    _monodromy(options, H, S0, rhs0; verbose, threading) =
+        _routing_monodromy(H.∇r, S0, rhs0, options; threading)
     _newton(∇r, x, rhs; max_iters = 20) = _routing_newton(∇r, x, rhs; max_iters = max_iters)
-    _track(H, starts, p, q; kwargs...) = _routing_track_all(H.∇r, starts, ComplexF64.(p), ComplexF64.(q))
+    _track(H, starts, p, q; verbose = true, threading = false) =
+        _routing_track_all(H.∇r, starts, ComplexF64.(p), ComplexF64.(q); threading)
 
 else
 

@@ -20,6 +20,7 @@ Start solutions are first collected by applying Newton's method to ``∇r = rhs0
 
 # Keyword arguments
 - `verbose = true`: print progress information.
+- `threading = Threads.nthreads() > 1`: track the monodromy paths in parallel. Start Julia with several threads, e.g. `julia -t 4`.
 - `seed = nothing`: an integer makes the computation reproducible. It reseeds the global random number generator and disables multithreading.
 - `flow_start_points`: list of real vectors of length `k` for gradient flow (default: 100 independent standard normal points). Pass `[]` to skip gradient flow.
 - `newton_start_points`: list of vectors of length `k` for Newton's method (default: 10 independent standard normal points). Pass `[]` to skip Newton's method.
@@ -39,6 +40,7 @@ function critical_points(
     rhs0::Union{AbstractVector{<:Number},Nothing} = nothing;
     verbose = true,
     seed::Union{Integer,Nothing} = nothing,
+    threading::Bool = Threads.nthreads() > 1 && isnothing(seed),
     flow_start_points = nothing,
     newton_start_points = nothing,
     monodromy_at_zero = false,
@@ -53,7 +55,6 @@ function critical_points(
         Random.seed!(seed)
         foreach(reset_fiber_cache!, r.H)
     end
-    threading = isnothing(seed) && Threads.nthreads() > 1
     if isnothing(flow_start_points)
         flow_start_points = [randn(nvariables(r)) for _ in 1:100]
     end

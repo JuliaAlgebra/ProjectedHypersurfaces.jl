@@ -707,3 +707,20 @@ end
     @test length(samples) == nregions(roadmap) == 2
     @test [number(membership(p, roadmap)) for p in samples] == 1:2
 end
+
+@testset "Multithreaded monodromy" begin
+    Random.seed!(1)
+    @var a b x
+    F = System([x^3 + a * x^2 + b * x + 1; 3 * x^2 + 2 * a * x + b], variables=[a, b, x])
+    r = RoutingFunction(ProjectedHypersurface(F, [a, b]); c=[10, 5])
+
+    for threading in (false, true)
+        Random.seed!(2)
+        result = critical_points(r; threading, verbose=false)
+        @test length(routing_points(result)) == 7
+    end
+
+    r2 = ProjectedHypersurfaces._worker_copy(r)
+    p = randn(ComplexF64, 2)
+    @test evaluate(RoutingGradient(r2), p) ≈ evaluate(RoutingGradient(r), p)
+end
