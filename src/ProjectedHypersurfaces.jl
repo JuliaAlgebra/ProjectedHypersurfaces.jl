@@ -32,6 +32,7 @@ using Reexport: @reexport
 include("compat.jl")
 @static HC_V3 || include("restriction_to_line_system.jl")
 include("pseudo_witness_sets.jl")
+include("small_lu.jl")
 include("gradient_cache.jl")
 include("hypersurfaces.jl")
 include("interpolation.jl")
