@@ -91,7 +91,9 @@ end
         expressions_on_line = [subs(f, vars => restriction) for f in expressions(F)]
         system = System(expressions_on_line; variables = [t; w], parameters = p)
         H = HC.ParameterHomotopy(HC.InterpretedSystem(system), base_point, base_point)
-        FiberTracker(system, HC.Tracker(H))
+        # Fibres are mostly close by, so first try to reach the target in one step.
+        options = HC.TrackerOptions(initial_step = 1.0)
+        FiberTracker(system, HC.Tracker(H; options))
     end
 
     # Fills `dest` and `report`; returns whether all paths succeeded and ended at regular points.
