@@ -180,12 +180,11 @@ function _factorize_fiber!(GC::GradientCache, PWS::PseudoWitnessSet, p, w)
         Jw[row, col] = Jx[row, k+col-1]
     end
 
-    _, _, info = LinearAlgebra.LAPACK.getrf!(Jw, GC.ipiv)
-    info == 0 || return false
+    _lu_factorize!(Jw, GC.ipiv) || return false
 
     fill!(λ, zero(ComplexF64))
     λ[1] = one(ComplexF64)
-    LinearAlgebra.LAPACK.getrs!('T', Jw, GC.ipiv, λ)
+    _lu_solve_transpose!(Jw, GC.ipiv, λ)
     true
 end
 
@@ -275,7 +274,7 @@ function log_gradient_and_hessian!(u, U, h::ProjectedHypersurface{TC}, x, p = no
         @inbounds for c = 1:k, row = 1:N
             Z[row, c] = -GC.Jx[row, c]
         end
-        LinearAlgebra.LAPACK.getrs!('N', Jw, GC.ipiv, Z)
+        _lu_solve!(Jw, GC.ipiv, Z)
 
         # V[:, c] = ∂x/∂p_c for x = [p + t * b; u]
         @inbounds for c = 1:k
