@@ -2,8 +2,12 @@
 .DS_Store
 .vscode/
 
-# Don't track figures
-figures/
+# Don't track figures, except those shown in the README
+figures/*
+!figures/quadratic.svg
+!figures/cubic.svg
+!figures/kuramoto_zoomed_in.svg
+!figures/3RPR_zoomed_in.svg
 
 # Dont' track jl files 
 *.jl.cov
