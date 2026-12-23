@@ -3,6 +3,10 @@
 
 const HC_V3 = !isdefined(HomotopyContinuation, :CompiledSystem)
 
+# Points whose first coordinates differ by more than this cannot coincide.
+_coincidence_gap(points; tol = 1e-8) =
+    tol * max(1.0, maximum(x -> sum(abs, x), points; init = 0.0))
+
 # Two paths that end at the same regular solution indicate that the tracker jumped from one
 # path to another; anything computed from such a fibre would silently be wrong.
 function _coinciding(x, y; tol = 1e-8)
@@ -13,7 +17,10 @@ end
 # since there paths do meet. Returns `false` if any path was rejected.
 function _reject_jumps!(points, report, singular)
     jumped = false
+    gap = _coincidence_gap(points)
     for i in eachindex(points), j in 1:(i-1)
+        # almost all pairs are told apart by their first coordinate alone
+        abs(points[i][1] - points[j][1]) > gap && continue
         (singular[i] || singular[j]) && continue
         report[i] || report[j] || continue
         if _coinciding(points[i], points[j])
@@ -107,7 +114,9 @@ end
     end
 
     function _distinct(points)
+        gap = _coincidence_gap(points)
         for i in eachindex(points), j in 1:(i-1)
+            abs(points[i][1] - points[j][1]) > gap && continue
             _coinciding(points[i], points[j]) && return false
         end
         true
