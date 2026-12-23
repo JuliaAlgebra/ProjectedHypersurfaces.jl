@@ -724,3 +724,15 @@ end
     p = randn(ComplexF64, 2)
     @test evaluate(RoutingGradient(r2), p) ≈ evaluate(RoutingGradient(r), p)
 end
+
+@testset "Diverged witness points are dropped" begin
+    Random.seed!(1)
+    @var x y
+    F = System([x^2 + y^2 - 1], variables=[x, y])
+    L = rand_subspace(2; codim=1)
+    points = solutions(ProjectedHypersurfaces.HC.solve(F; target_subspace=L, show_progress=false))
+    cleaned = ProjectedHypersurfaces._clean_points(F, L, [points; [ComplexF64[1e16, -2e16]]])
+    if ProjectedHypersurfaces.HC_V3
+        @test length(cleaned) == 2
+    end
+end
