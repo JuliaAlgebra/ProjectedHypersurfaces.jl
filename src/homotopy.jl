@@ -25,7 +25,7 @@ Base.size(H::RoutingPointsHomotopy) = size(H.∇r)
 
 import HomotopyContinuation.start_parameters!
 import HomotopyContinuation.target_parameters!
-import HomotopyContinuation.parameters!
+@static HC_V3 || import HomotopyContinuation.parameters!
 
 function start_parameters!(H::RoutingPointsHomotopy, p)
     H.p .= p

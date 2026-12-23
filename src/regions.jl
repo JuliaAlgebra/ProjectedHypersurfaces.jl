@@ -14,7 +14,7 @@ export Region,
     euler_characteristic,
     number
 
-export membership
+export membership, routing_function
 
 ### This is adapted from https://github.com/JuliaAlgebra/HypersurfaceRegions.jl/blob/main/src/partition.jl
 
@@ -23,17 +23,13 @@ export membership
 function index_unstable_eigenvector!(u, U, ∇r, a)
     evaluate_and_jacobian!(u, U, ∇r, a)
     if is_almost_singular(U)
-        flag = true
-        println("The Hessian is almost singular for", a)
-        return nothing, nothing, flag
-    else
-        flag = false
+        return nothing, nothing, true
     end
     eigvals, eigvecs = LinearAlgebra.eigen!(real(U))
     eigvals = eigvals
     index = sum(eigvals .> 0)
     unstable_eigenvectors = eigvecs[:, eigvals.>0]
-    return index, unstable_eigenvectors, flag
+    return index, unstable_eigenvectors, false
 end
 
 function is_almost_singular(matrix::Matrix; threshold = 1e10)
@@ -45,7 +41,6 @@ end
 function _index_list(∇r, crit_pts)
     index_list::Vector{Int} = []
     unstable_vector_list::Vector{Matrix{Float64}} = []
-    flag_prime = false
     k = size(∇r, 1)
     u = randn(ComplexF64, k)
     U = zeros(ComplexF64, k, k)
@@ -53,15 +48,14 @@ function _index_list(∇r, crit_pts)
     for a in crit_pts
         index, unstable_eigenvectors, flag = index_unstable_eigenvector!(u, U, ∇r, a)
         if flag == true
-            flag_prime = true
-            return nothing, nothing, flag_prime
+            error("The Hessian is almost singular at the critical point $a.")
         end
 
         push!(index_list, index)
         push!(unstable_vector_list, unstable_eigenvectors)
     end
 
-    return index_list, unstable_vector_list, flag_prime
+    return index_list, unstable_vector_list
 end
 
 
@@ -268,7 +262,8 @@ failed_info(R::GradientRoadmap) = R.failed_info
 
 Return a symbolic status code for a gradient roadmap. It can take two values:
 * `:success` if all connection attempts succeeded
-* `:partial_success` if some connection attempts failed
+* `:partial_success` if some connection attempts failed, or if a region has no routing
+  point of index 0 (which means that routing points or connections are missing)
 
 """
 return_code(R::GradientRoadmap) = R.return_code
@@ -314,26 +309,26 @@ end
         crit_pts::AbstractVector{<:AbstractVector{<:Real}},
         epsilon::Float64 = 1e-6,
         reltol::Float64 = 1e-6,
-        abstol::Float64 = 1e-9,
+        abstol::Float64 = 1e-9;
+        verbose = true,
     )
 
 Partition a collection `crit_pts` of critical points of a routing function `r` into connected components via gradient flow.
 The function returns a [`GradientRoadmap`](@ref) containing the connected components, Morse indices, and any failed connection attempts.
+Set `verbose = false` to hide the progress bars.
 """
 function gradient_roadmap(
     r::RoutingFunction,
     crit_pts::AbstractVector{<:AbstractVector{<:Real}},
     epsilon::Float64 = 1e-6,
     reltol::Float64 = 1e-6,
-    abstol::Float64 = 1e-9,
+    abstol::Float64 = 1e-9;
+    verbose::Bool = true,
 )
 
     ∇r = RoutingGradient(r)
 
-    index_list, unstable_eigenvector_list, flag_prime = _index_list(∇r, crit_pts)
-    if flag_prime == true
-        error("The Hessian is almost singular for some critical points")
-    end
+    index_list, unstable_eigenvector_list = _index_list(∇r, crit_pts)
 
     ode_log! = set_up_ode(∇r)
 
@@ -357,7 +352,7 @@ function gradient_roadmap(
     end
 
     failed_info_list = []
-    ProgressMeter.@showprogress for i = 1:length(index_list)
+    ProgressMeter.@showprogress enabled = verbose for i = 1:length(index_list)
         if connectivity_status[i] == 0 && index_list[i] == 1
             # need to do path tracking in two directions
             critical_point_index = critical_points_indices[i]
@@ -405,7 +400,7 @@ function gradient_roadmap(
         end
     end
 
-    ProgressMeter.@showprogress for i = 1:length(index_list)
+    ProgressMeter.@showprogress enabled = verbose for i = 1:length(index_list)
         if connectivity_status[i] == 0 && index_list[i] > 1
             # track paths and stop whenever one path converges
             critical_point_index = critical_points_indices[i]
@@ -469,6 +464,13 @@ function gradient_roadmap(
         push!(partition_critical_point_indices, @view(critical_points_indices[par]))
     end
     code = isempty(failed_info_list) ? :success : :partial_success
+
+    # The routing function vanishes on the hypersurface and at infinity, so it attains a
+    # maximum on every region. A region without one shows that something was missed.
+    if any(c -> all(j -> index_list[j] != 0, c), partition_critical_point_indices)
+        @warn "A region has no routing point of index 0: routing points or connections are missing."
+        code = :partial_success
+    end
     return GradientRoadmap(
         _regions_from_components(partition_critical_point_indices, index_list, r, crit_pts),
         r,
@@ -491,8 +493,8 @@ gradient_roadmap(
 ### https://github.com/JuliaAlgebra/HypersurfaceRegions.jl/blob/main/src/membership.jl
 
 @doc raw"""
-    membership(regions::Vector{Region}, p; reltol = 1e-6, abstol = 1e-9)
-    membership(R::GradientRoadmap, p; reltol = 1e-6, abstol = 1e-9)
+    membership(p, regions::Vector{Region}; reltol = 1e-6, abstol = 1e-9)
+    membership(p, R::GradientRoadmap; reltol = 1e-6, abstol = 1e-9)
 
 Determine which [`Region`](@ref) a point `p` in the parameter space belongs to.
 
@@ -508,8 +510,8 @@ Options:
 * `reltol = 1e-6`, `abstol = 1e-9`: parameters for the accuracy of the ODE solver.
 """
 function membership(
-    regions::AbstractVector{Region},
-    p::AbstractVector{<:Real};
+    p::AbstractVector{<:Real},
+    regions::AbstractVector{Region};
     reltol::Float64 = 1e-6,
     abstol::Float64 = 1e-9,
 )
@@ -538,5 +540,15 @@ function membership(
     return nothing
 end
 
-membership(R::GradientRoadmap, p::AbstractVector{<:Real}; reltol = 1e-6, abstol = 1e-9) =
-    membership(regions(R), p; reltol = reltol, abstol = abstol)
+membership(p::AbstractVector{<:Real}, R::GradientRoadmap; kwargs...) =
+    membership(p, regions(R); kwargs...)
+
+# Earlier argument order.
+function membership(R::GradientRoadmap, p::AbstractVector{<:Real}; kwargs...)
+    Base.depwarn("`membership(roadmap, p)` is deprecated, use `membership(p, roadmap)`.", :membership)
+    membership(p, R; kwargs...)
+end
+function membership(R::AbstractVector{Region}, p::AbstractVector{<:Real}; kwargs...)
+    Base.depwarn("`membership(regions, p)` is deprecated, use `membership(p, regions)`.", :membership)
+    membership(p, R; kwargs...)
+end

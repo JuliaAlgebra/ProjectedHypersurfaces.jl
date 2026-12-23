@@ -22,9 +22,27 @@ struct PseudoWitnessSet{TF<:System,T<:Number,TT}
     tracker::TT
     track_report::Vector{Bool}
 end
+
+"""
+    degree(PWS::PseudoWitnessSet)
+
+Return the degree of the hypersurface represented by `PWS`.
+"""
 degree(PWS::PseudoWitnessSet) = length(PWS.πW)
+
+"""
+    total_dim(PWS::PseudoWitnessSet)
+
+Return the number of variables of the upstairs system of `PWS`.
+"""
 total_dim(PWS::PseudoWitnessSet) = size(PWS.F, 2)
 n_projection_variables(PWS::PseudoWitnessSet) = PWS.k
+
+"""
+    system(PWS::PseudoWitnessSet)
+
+Return the upstairs system of `PWS`, with the projection variables first.
+"""
 system(PWS::PseudoWitnessSet) = PWS.F
 Base.show(io::IO, PWS::PseudoWitnessSet) = 
     print(io, "Pseudo-witness set of a hypersurface of degree $(degree(PWS)) in ambient dimension $(PWS.k)")
@@ -51,7 +69,8 @@ function PseudoWitnessSet(
     start_system::Symbol = :total_degree,
     compile::Union{Bool,Symbol} = :mixed,
     filter_condition::Union{Function,Nothing} = nothing,
-    generic_witness_set::Union{WitnessSet,Nothing} = nothing
+    generic_witness_set::Union{WitnessSet,Nothing} = nothing,
+    threading::Bool = Threads.nthreads() > 1
 )
     
     n = size(F, 2)
@@ -59,10 +78,10 @@ function PseudoWitnessSet(
     if isnothing(generic_witness_set)
         
         L_generic = rand_subspace(size(F, 2); codim = k - 1)
-        generic_witness_result = HC.solve(F, target_subspace = L_generic, start_system = start_system)
+        generic_witness_result = HC.solve(F; target_subspace = L_generic, start_system, threading)
 
         # Check for singular solutions
-        if nsingular(generic_witness_result) > 0
+        if _nsingular(generic_witness_result) > 0
             @warn "Irreducible component of higher multiplicity detected in the incidence variety."
         end
 
@@ -72,14 +91,13 @@ function PseudoWitnessSet(
             W_generic = filter(filter_condition, W_generic)
         end
 
+        W_generic = _clean_points(F, L_generic, W_generic)
+
         # Generic witness set (will be used for irreducible decomposition)
-        generic_witness_set = WitnessSet(CompiledSystem(F), L_generic, W_generic)
+        generic_witness_set = _witness_set(F, L_generic, W_generic)
     else
-        L_generic = generic_witness_set.L
-        W_generic = generic_witness_set.R
-        if isa(W_generic, Vector{PathResult})
-            W_generic = solutions(W_generic)
-        end
+        L_generic = _witness_subspace(generic_witness_set)
+        W_generic = _witness_points(generic_witness_set)
     end
 
     # Track the generic witness points to the pseudo-witness points
@@ -88,10 +106,11 @@ function PseudoWitnessSet(
         L = Line(randn(ComplexF64, k), randn(ComplexF64, k))
     end
     lifted_linear_subspace = LinearSubspace(hcat(L.linear_subspace.extrinsic.A, zeros(k-1, n-k)), L.linear_subspace.extrinsic.b)
-    E = HC.solve(F, W_generic, start_subspace = L_generic, target_subspace = lifted_linear_subspace)
+    E = HC.solve(F, W_generic; start_subspace = L_generic,
+                 target_subspace = lifted_linear_subspace, threading)
     
     # Repopulate the solution set via monodromy (safety feature if solutions were lost)
-    M = monodromy_solve(F, solutions(E), lifted_linear_subspace)
+    M = monodromy_solve(F, solutions(E), lifted_linear_subspace; threading)
 
     # Unprojected pseudo-witness points
     W = solutions(M)
@@ -109,10 +128,7 @@ function PseudoWitnessSet(
         [t; w]
     end
 
-    # Restrict the ambient system to F([p + t * L.direction; w]) with p as the parameter.
-    F_L = RestrictionToLineSystem(F, L.direction, k; compile = compile)
-
-    # Form πW (the projections of the upstairs witness points without dublicates)
+    # Form πW (the projections of the upstairs witness points without duplicates)
     # For each unique downstairs point, keep one fiber representative in in tZ
     unique_points = UniquePoints(first(tW)[2:k+1], 1)
     πW = Vector{Vector{ComplexF64}}()
@@ -125,12 +141,12 @@ function PseudoWitnessSet(
         end
     end
 
-    # Set up tracker 
-    tracker = Tracker(ParameterHomotopy(F_L, L.point, L.point))
+    # Set up the tracker for F([p + t * L.direction; w]) with p as the parameter
+    tracker = _fiber_tracker(F, L.direction, k, L.point; compile = compile)
     track_report = zeros(Bool, length(tZ)) # for keeping track of which paths are successful
 
     # Return the pseudo-witness set
-    PseudoWitnessSet{typeof(F),ComplexF64,typeof(EndgameTracker(tracker))}(
+    PseudoWitnessSet{typeof(F),ComplexF64,typeof(tracker)}(
         F,
         k,
         L,
@@ -138,7 +154,7 @@ function PseudoWitnessSet(
         W,
         πW,
         tZ,
-        EndgameTracker(tracker),
+        tracker,
         track_report,
     )
 end
@@ -155,7 +171,7 @@ If several upstairs components have the same downstairs projection, only one of 
 function decompose(PWS::PseudoWitnessSet)
 
     # Numerical irreducible decomposition of the upstairs variety
-    components = HC.decompose(PWS.generic_witness_set)
+    components = _decompose_witness_set(PWS.generic_witness_set)
     
     isempty(PWS.πW) && error("Pseudo-witness set is empty.")
 
@@ -197,27 +213,14 @@ end
 
 # Helper function for tracking PWS points (also used in gradient_cache.jl)
 function _track_fiber_from!(dest, PWS::PseudoWitnessSet, starts, p_start, p_target)
-    tracker = PWS.tracker
-    start_parameters!(tracker, p_start)
-    target_parameters!(tracker, p_target)
-    succeeded = true
-    regular = true
-    for (i, start) in enumerate(starts)
-        code = HC.track!(tracker, start, 1)
-        copyto!(dest[i], tracker.state.solution)
-        ok = HC.is_success(code) && all(isfinite, dest[i])
-        PWS.track_report[i] = ok
-        succeeded &= ok
-        regular &= ok && !tracker.state.singular
-    end
-    (; succeeded, regular)
+    _track_paths!(dest, PWS.track_report, PWS.tracker, starts, p_start, p_target)
 end
 
 
 @doc raw"""
     track!(u::Vector{Vector{ComplexF64}}, PWS::PseudoWitnessSet, p::AbstractVector)
 
-Given a pseudo-witness set `PWS` and a point `p` in the downstairs space, move the line downstains so that
+Given a pseudo-witness set `PWS` and a point `p` in the downstairs space, move the line downstairs so that
 it passes through `p` and track the pseudo-witness points.
 
 The resulting points are stored in `u` and the success of each track is recorded in `PWS.track_report`.
@@ -266,13 +269,13 @@ end
 @doc raw"""
     trace_test(PWS::PseudoWitnessSet)
 
-Performs a trace test for completness of a pseudo-witness set; see [^LRS18] for details.
+Performs a trace test for completeness of a pseudo-witness set; see [^LRS18] for details.
 
 Returns a trace, which theoretically should be zero if and only if the pseudo-witness set
 is complete (has all the witness points, meaning that we have correctly computed the degree of the variety).
 
 Since we are working with floating point arithmetic, it will likely not be exactly zero.
-A very low trace (e.g. on the order of 1e-16) is a strong heutistic indication that the pseudo-witness set is complete,
+A very low trace (e.g. on the order of 1e-16) is a strong heuristic indication that the pseudo-witness set is complete,
 but does not constitute a proof.
 
 [^LRS18] Leykin, Anton, Jose Israel Rodriguez, and Frank Sottile. "Trace test." Arnold Mathematical Journal 4.1 (2018): 113-125.
