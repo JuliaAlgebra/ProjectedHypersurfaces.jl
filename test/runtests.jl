@@ -1,3 +1,4 @@
+using LinearAlgebra
 using Test, Random, ProjectedHypersurfaces, LinearAlgebra, Logging
 using Plots, ImplicitPlots
 @testset "Quadratic discriminant" begin
@@ -737,4 +738,17 @@ end
     if ProjectedHypersurfaces.HC_V3
         @test length(cleaned) == 2
     end
+end
+
+@testset "Small LU factorization" begin
+    PH = ProjectedHypersurfaces
+    for n in (1, 2, 5, 16, 20)
+        A = randn(ComplexF64, n, n)
+        B = randn(ComplexF64, n, 3)
+        LU, ipiv = copy(A), zeros(LinearAlgebra.BlasInt, n)
+        @test PH._lu_factorize!(LU, ipiv)
+        @test PH._lu_solve!(LU, ipiv, copy(B)) ≈ A \ B
+        @test PH._lu_solve_transpose!(LU, ipiv, B[:, 1]) ≈ transpose(A) \ B[:, 1]
+    end
+    @test !PH._lu_factorize!(zeros(ComplexF64, 3, 3), zeros(LinearAlgebra.BlasInt, 3))
 end
