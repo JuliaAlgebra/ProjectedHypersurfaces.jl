@@ -244,7 +244,13 @@ The resulting roadmap is illustrated by the following picture.
 
 <img src="figures/quadratic.svg" height="200px"/>
 
+`region_samples(roadmap)` returns one point of each region.
+
+The monodromy runs in parallel when Julia is started with several threads, for example `julia -t 8`.
+
 To reproduce a result exactly, pass `seed` to `ProjectedHypersurface`, `RoutingFunction` and `critical_points`.
+
+The equations have to be reduced: a component of higher multiplicity is an error, since its part of the hypersurface would be missed.
 
 ### Plotting
 

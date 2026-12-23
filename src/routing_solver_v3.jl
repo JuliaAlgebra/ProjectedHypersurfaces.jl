@@ -111,6 +111,27 @@ function _routing_track(∇r, x0, p, q; max_steps = 2_000, min_step = 1e-10, tol
     success ? x : nothing
 end
 
+# Tracking in parallel needs separate buffers and fibre trackers for each thread. The
+# witness data is only read and can be shared.
+function _worker_copy(h::ProjectedHypersurface)
+    P = h.PWS
+    tracker = _fiber_tracker(P.F, P.L.direction, P.k, P.L.point; compile = :mixed)
+    PWS = PseudoWitnessSet{typeof(P.F),ComplexF64,typeof(tracker)}(
+        P.F, P.k, P.L, P.generic_witness_set, P.W, P.πW, P.tZ, tracker,
+        zeros(Bool, length(P.tZ)),
+    )
+    GC = GradientCache(PWS)
+    GC.warm_fiber_tracking = h.GC.warm_fiber_tracking
+    ProjectedHypersurface{typeof(GC)}(PWS, h.projection_vars, GC)
+end
+
+_worker_copy(r::RoutingFunction) = RoutingFunction(
+    map(_worker_copy, r.H);
+    e = r.e,
+    c = r.c,
+    g = isnothing(r.G) ? nothing : _expressions(r.G),
+)
+
 # Apply `f(∇r, x)` to all `items`, using one of the `workers` (copies of `∇r`) per task.
 function _parallel_map(f, workers, items)
     length(workers) == 1 && return [f(only(workers), x) for x in items]

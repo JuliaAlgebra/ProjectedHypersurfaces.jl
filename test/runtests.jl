@@ -720,9 +720,11 @@ end
         @test length(routing_points(result)) == 7
     end
 
-    r2 = ProjectedHypersurfaces._worker_copy(r)
-    p = randn(ComplexF64, 2)
-    @test evaluate(RoutingGradient(r2), p) ≈ evaluate(RoutingGradient(r), p)
+    if ProjectedHypersurfaces.HC_V3 # v2 copies the buffers for its threads with `deepcopy`
+        r2 = ProjectedHypersurfaces._worker_copy(r)
+        p = randn(ComplexF64, 2)
+        @test evaluate(RoutingGradient(r2), p) ≈ evaluate(RoutingGradient(r), p)
+    end
 end
 
 @testset "Diverged witness points are dropped" begin
