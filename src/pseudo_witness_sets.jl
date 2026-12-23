@@ -91,6 +91,8 @@ function PseudoWitnessSet(
             W_generic = filter(filter_condition, W_generic)
         end
 
+        W_generic = _clean_points(F, L_generic, W_generic)
+
         # Generic witness set (will be used for irreducible decomposition)
         generic_witness_set = _witness_set(F, L_generic, W_generic)
     else

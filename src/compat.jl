@@ -35,6 +35,34 @@ end
     ## Witness sets
 
     _witness_set(F, L, points) = HC.witness_set(F, L, points)
+
+    # The polyhedral solve can report diverged paths as solutions, and v3 rejects a witness
+    # set containing any point with a large residual. Refine the points with Newton's method
+    # and drop those for which it does not converge.
+    function _clean_points(F, L, points)
+        G = HC.InterpretedSystem(F)
+        A, b = L.extrinsic.A, L.extrinsic.b
+        u = zeros(ComplexF64, size(F, 1))
+        J = zeros(ComplexF64, size(F, 1), size(F, 2))
+        refined = Vector{ComplexF64}[]
+        for point in points
+            x = Vector{ComplexF64}(point)
+            step = Inf
+            for _ = 1:3
+                ModelKit.evaluate_and_jacobian!(u, J, G, x)
+                all(isfinite, J) && all(isfinite, u) || break
+                factorization = lu!([J; A]; check = false)
+                issuccess(factorization) || break
+                Δ = factorization \ [u; A * x - b]
+                x -= Δ
+                step = norm(Δ)
+            end
+            if step <= 1e-8 * max(1.0, norm(x)) && norm(x) < 1e10
+                push!(refined, x)
+            end
+        end
+        HC.unique_points(refined)
+    end
     _witness_subspace(W) = W.slice
     _witness_points(W) = solutions(W)
     _decompose_witness_set(W) = HC.components(HC.decompose(W))
@@ -129,6 +157,7 @@ else
     ## Witness sets
 
     _witness_set(F, L, points) = WitnessSet(HC.CompiledSystem(F), L, points)
+    _clean_points(F, L, points) = points
     _witness_subspace(W) = W.L
     _witness_points(W) = W.R isa Vector{PathResult} ? solutions(W.R) : W.R
     _decompose_witness_set(W) = HC.decompose(W)
