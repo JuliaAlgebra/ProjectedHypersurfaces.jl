@@ -1,4 +1,4 @@
-using Random, Plots, ProjectedHypersurfaces
+using Random, Plots, ImplicitPlots, ProjectedHypersurfaces
 
 Random.seed!(0x8b868320)
 

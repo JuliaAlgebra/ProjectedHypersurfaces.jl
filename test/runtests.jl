@@ -1,4 +1,6 @@
+using LinearAlgebra
 using Test, Random, ProjectedHypersurfaces, LinearAlgebra, Logging
+using Plots, ImplicitPlots
 @testset "Quadratic discriminant" begin
 
     Random.seed!(12345)
@@ -134,7 +136,7 @@ end
     ∇r = RoutingGradient(r)
     MS, H, S0, rhs0 = ProjectedHypersurfaces._setup_monodromy_solver(∇r)
     k = size(∇r, 2)
-    @test length(MS.trackers) == 1
+    ProjectedHypersurfaces.HC_V3 || @test length(MS.trackers) == 1
     flow_points = vec([collect(p) for p in Iterators.product(-5.0:5.0, -5.0:5.0)])
     newton_points = [10 .* p for p in flow_points]
     original_points = deepcopy((flow_points, newton_points))
@@ -201,9 +203,6 @@ end
     @test routing_result isa RoutingPointsResult
     @test all(norm(evaluate(∇r, z, zeros(ComplexF64, size(∇r, 1)))) < 1e-12 for z in routing_points(routing_result))
     @test all(norm.(∇r_symbolic.(complex_critical_points(routing_result))) .< 1e-12)
-
-    # Test that trying to fix a seed via keyword (deprecated) gives an error
-    @test_throws MethodError critical_points(r, flow_start_points=[], newton_start_points=[], options=options, seed=0x12345678)
 
 end;
 
@@ -420,7 +419,7 @@ end;
     for C in Rs
         for (cp, mu) in zip(routing_points(C), morse_indices(C))
             mu == 0 || continue
-            M = membership(Rs, cp)
+            M = membership(cp, Rs)
             @test M isa Region
             @test number(M) == number(C)
         end
@@ -436,20 +435,20 @@ end;
     outside = only(C for C in Rs if pts[2] in routing_points(C))
 
     # (a, b) = (0, 5): a^2 - 4b = -20 < 0, so the same region as pts[3]
-    M_in = membership(Rs, [0.0, 5.0])
+    M_in = membership([0.0, 5.0], Rs)
     @test M_in isa Region
     @test number(M_in) == number(inside)
     # (a, b) = (0, -5): a^2 - 4b = 20 > 0, so the same region as pts[1], pts[2], pts[4]
-    M_out = membership(Rs, [0.0, -5.0])
+    M_out = membership([0.0, -5.0], Rs)
     @test M_out isa Region
     @test number(M_out) == number(outside)
 
     # membership can be called on the roadmap directly
-    @test number(membership(roadmap, [0.0, 5.0])) == number(inside)
-    @test number(membership(roadmap, [0.0, -5.0])) == number(outside)
+    @test number(membership([0.0, 5.0], roadmap)) == number(inside)
+    @test number(membership([0.0, -5.0], roadmap)) == number(outside)
 
     # membership on an empty vector of regions returns nothing
-    @test membership(Region[], [0.0, 0.0]) === nothing
+    @test membership([0.0, 0.0], Region[]) === nothing
 
 end;
 
@@ -537,14 +536,16 @@ end
     Random.seed!(12345)
     @var a b x
     F = System([(x - a) * (x - b); 2 * x - (a + b)], variables=[a, b, x])
-    @test_throws "No witness points found." PseudoWitnessSet(F, 2)
+    @test_throws "higher multiplicity" PseudoWitnessSet(F, 2)
+    @test_throws "No witness points found." PseudoWitnessSet(F, 2; check_reduced=false)
 end
 
 @testset "Multiplicity detection" begin
     Random.seed!(12345)
     @var a, b, x
     F = System([a^2 - 4*b, (x - a + 1)^2 * (x - a)], variables=[a, b, x])
-    @test_logs (:warn, "Irreducible component of higher multiplicity detected in the incidence variety.") match_mode=:any PseudoWitnessSet(F, 2)
+    @test_throws "higher multiplicity" PseudoWitnessSet(F, 2)
+    @test_logs (:warn, "Irreducible component of higher multiplicity detected in the incidence variety.") match_mode=:any PseudoWitnessSet(F, 2; check_reduced=false)
 end
 
 @testset "Trace test" begin
@@ -581,7 +582,7 @@ end
     @var a b x
     F = System([x^2+a*x+b, 2*x+a], variables=[a, b, x])
 
-    # Use a horizontal line to form the wintess set
+    # Use a horizontal line to form the witness set
     L = ProjectedHypersurfaces.Line(ComplexF64[2, 3], ComplexF64[1, 0])
     PWS = PseudoWitnessSet(F, 2; L=L)
     h = ProjectedHypersurface(F, [a, b]; PWS=PWS)
@@ -589,7 +590,7 @@ end
     p = [1, 0] # point with singular witness point
 
     @test log_evaluate(h, p) |> abs < 1e-12
-    @test h.PWS.tracker.state.singular
+    @test !h.GC.fiber_regular
     @test !h.GC.fiber_valid
 
     @test all(isnan, log_gradient(h, p))
@@ -607,7 +608,7 @@ end
     @test degree(h) == 2
 
     # When we move the line to pass through (1,1), one witness point goes to infinity
-    # The single reamining witness point is not enough for valuation
+    # The single remaining witness point is not enough for valuation
     @test isnan(log_evaluate(h, [1, 1]))
     @test count(h.PWS.track_report) == 1
     @test !h.GC.fiber_valid
@@ -616,7 +617,138 @@ end
     @test [1, 1] ∈ h
     @test_throws ErrorException membership([0.0, 0.0], h)
 
-    # We can still use membership testing after having enountered a lost path
+    # We can still use membership testing after having encountered a lost path
     @test [1.0, 2.0] ∉ h
     @test count(h.PWS.track_report) == 2
+end
+
+@testset "HomotopyContinuation names remain usable" begin
+    @var x
+    @test degree(x^2 + 1) == 2
+    @test length(solutions(solve(System([x^2 - 1]); show_progress = false))) == 2
+end
+
+@testset "Path jumping is detected" begin
+    fibre() = [ComplexF64[1, 2], ComplexF64[1, 2], ComplexF64[3, 4]]
+
+    report = trues(3)
+    @test !ProjectedHypersurfaces._reject_jumps!(fibre(), report, falses(3))
+    @test report == [false, false, true]
+
+    # paths may meet at singular points
+    report = trues(3)
+    @test ProjectedHypersurfaces._reject_jumps!(fibre(), report, trues(3))
+    @test all(report)
+end
+
+@testset "Region without a routing point of index 0" begin
+    Random.seed!(12345)
+    @var a b x
+    F = System([x^2 + a * x + b; 2x + a], variables=[a, b, x])
+    r = RoutingFunction(ProjectedHypersurface(F, [a, b]); c=[13, 2])
+    # leave out the only maximum of one of the two regions
+    pts = [
+        [-3.9180890683992278, -6.635887940807433],
+        [13.040296300414134, 1.993819726256856],
+        [-12.339018441254076, -2.1071368134982302]
+    ]
+    roadmap = @test_logs (:warn, r"index 0") match_mode=:any gradient_roadmap(r, pts[[1]])
+    @test return_code(roadmap) == :partial_success
+end
+
+@testset "Seed, argument order and plotting" begin
+    @var a b x
+    F = System([x^2 + a * x + b; 2x + a], variables=[a, b, x])
+
+    function run()
+        h = ProjectedHypersurface(F, [a, b]; seed=1)
+        r = RoutingFunction(h; seed=2)
+        result = critical_points(r; seed=3, verbose=false)
+        r, result, sort(routing_points(result))
+    end
+    r, result, pts = run()
+    _, _, pts2 = run()
+    @test length(pts) == length(pts2)
+    @test isapprox(pts, pts2; atol=1e-10)
+
+    roadmap = gradient_roadmap(r, result; verbose=false)
+    p = [0.0, 5.0]
+    @test number(membership(p, roadmap)) == number(membership(p, regions(roadmap)))
+    @test number(@test_deprecated(membership(roadmap, p))) == number(membership(p, roadmap))
+    @test routing_function(roadmap) === r
+
+    ENV["GKSwstype"] = "100"
+    disc(a, b) = a^2 - 4b
+    @test !isnothing(generate_plot(r, result, roadmap; h=disc, contour_stepsize=0.5))
+end
+
+@testset "Gradient flow stays in its region" begin
+    Random.seed!(1)
+    @var a b x
+    F = System([x^2 + a * x + b; 2x + a], variables=[a, b, x])
+    r = RoutingFunction(ProjectedHypersurface(F, [a, b]); c=[13, 2])
+
+    phase(p) = ProjectedHypersurfaces._phase(r, p)
+    @test real(phase([0.0, 1.0]) * conj(phase([1.0, 5.0]))) > 0
+    @test real(phase([0.0, 1.0]) * conj(phase([0.0, -1.0]))) < 0
+
+    # a vector field pointing across the discriminant a^2 = 4b
+    prob = ProjectedHypersurfaces.SciMLBase.ODEProblem((u, p, t) -> [0.0, -1.0], [0.0, 1.0], (0.0, 3.0))
+    guard = ProjectedHypersurfaces._region_guard(r, [0.0, 1.0])
+    sol = with_logger(NullLogger()) do
+        ProjectedHypersurfaces.DE.solve(prob; isoutofdomain=guard)
+    end
+    @test all(u -> u[2] > 0, sol.u)
+
+    result = with_logger(NullLogger()) do
+        critical_points(r; verbose=false)
+    end
+    roadmap = gradient_roadmap(r, result; verbose=false)
+    samples = region_samples(roadmap)
+    @test length(samples) == nregions(roadmap) == 2
+    @test [number(membership(p, roadmap)) for p in samples] == 1:2
+end
+
+@testset "Multithreaded monodromy" begin
+    Random.seed!(1)
+    @var a b x
+    F = System([x^3 + a * x^2 + b * x + 1; 3 * x^2 + 2 * a * x + b], variables=[a, b, x])
+    r = RoutingFunction(ProjectedHypersurface(F, [a, b]); c=[10, 5])
+
+    for threading in (false, true)
+        Random.seed!(2)
+        result = critical_points(r; threading, verbose=false)
+        @test length(routing_points(result)) == 7
+    end
+
+    if ProjectedHypersurfaces.HC_V3 # v2 copies the buffers for its threads with `deepcopy`
+        r2 = ProjectedHypersurfaces._worker_copy(r)
+        p = randn(ComplexF64, 2)
+        @test evaluate(RoutingGradient(r2), p) ≈ evaluate(RoutingGradient(r), p)
+    end
+end
+
+@testset "Diverged witness points are dropped" begin
+    Random.seed!(1)
+    @var x y
+    F = System([x^2 + y^2 - 1], variables=[x, y])
+    L = rand_subspace(2; codim=1)
+    points = solutions(ProjectedHypersurfaces.HC.solve(F; target_subspace=L, show_progress=false))
+    cleaned = ProjectedHypersurfaces._clean_points(F, L, [points; [ComplexF64[1e16, -2e16]]])
+    if ProjectedHypersurfaces.HC_V3
+        @test length(cleaned) == 2
+    end
+end
+
+@testset "Small LU factorization" begin
+    PH = ProjectedHypersurfaces
+    for n in (1, 2, 5, 16, 20)
+        A = randn(ComplexF64, n, n)
+        B = randn(ComplexF64, n, 3)
+        LU, ipiv = copy(A), zeros(LinearAlgebra.BlasInt, n)
+        @test PH._lu_factorize!(LU, ipiv)
+        @test PH._lu_solve!(LU, ipiv, copy(B)) ≈ A \ B
+        @test PH._lu_solve_transpose!(LU, ipiv, B[:, 1]) ≈ transpose(A) \ B[:, 1]
+    end
+    @test !PH._lu_factorize!(zeros(ComplexF64, 3, 3), zeros(LinearAlgebra.BlasInt, 3))
 end
