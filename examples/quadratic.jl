@@ -1,4 +1,4 @@
-using Random, Plots, ProjectedHypersurfaces
+using Random, Plots, ImplicitPlots, ProjectedHypersurfaces
 
 mkpath("./results/quadratic");
 

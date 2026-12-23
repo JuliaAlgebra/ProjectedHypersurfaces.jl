@@ -10,7 +10,7 @@ struct RoutingFunction{TQ,TP,TC} <: HC.AbstractSystem
     projection_vars::Vector{HC.Variable}
     e::Int
     c::Vector
-    G::Union{MixedSystem, Nothing}
+    G::Union{FixedSystem, Nothing}
     ∇logprodg::Union{TP, Nothing}
     q::Expression
     ∇logqe::Union{TQ, Nothing}
@@ -22,6 +22,7 @@ end
         e::Union{Int,Nothing} = nothing,
         c::Union{Vector,Nothing} = nothing,
         g::Union{Vector{Expression},Vector{Variable},Nothing} = nothing,
+        seed::Union{Integer,Nothing} = nothing,
     )
 
 Construct a routing function for a collection of projected hypersurfaces `H`. The routing function is defined as
@@ -35,7 +36,8 @@ Input arguments:
 Keyword arguments:
 - `e`: The exponent of the denominator. If not provided, it is automatically set to be greater than the degree of the numerator.
 - `c`: A vector in the ambient space. If not provided, it is randomly generated
-- `g`: A vector of additional polynomials to include in the numerator. 
+- `g`: A vector of additional polynomials to include in the numerator.
+- `seed`: an integer makes the random choice of `c` reproducible.
 
 """
 function RoutingFunction(
@@ -43,7 +45,9 @@ function RoutingFunction(
     e::Union{Int,Nothing} = nothing,
     c::Union{Vector,Nothing} = nothing,
     g::Union{Vector{Expression},Vector{Variable},Nothing} = nothing,
+    seed::Union{Integer,Nothing} = nothing,
 )
+    isnothing(seed) || Random.seed!(seed)
 
     projection_vars = H[1].projection_vars
 
@@ -60,8 +64,8 @@ function RoutingFunction(
     else
         g = Expression.(g)
         @assert ModelKit.variables(g) ⊆ projection_vars "Variables in g must match projection_vars"
-        G = System(g, variables=projection_vars) |> fixed
-        ∇logprodg = System(sum([differentiate(log(gi), projection_vars) for gi in g]), variables=projection_vars) |> fixed
+        G = _fixed_system(System(g, variables=projection_vars))
+        ∇logprodg = _fixed_system(System(sum([differentiate(log(gi), projection_vars) for gi in g]), variables=projection_vars))
         g_degree = sum(HC.degree.(g))
     end
 
@@ -75,12 +79,18 @@ function RoutingFunction(
     end
 
     q = 1 + sum((projection_vars - c) .* (projection_vars - c))
-    ∇logqe = System(differentiate(-e * log(q), projection_vars), variables = projection_vars) |> fixed
+    ∇logqe = _fixed_system(System(differentiate(-e * log(q), projection_vars), variables = projection_vars))
 
     RoutingFunction{typeof(∇logqe), typeof(∇logprodg), typeof(H[1].GC)}(H, projection_vars, e, c, G, ∇logprodg, q, ∇logqe)
 end
 RoutingFunction(h::ProjectedHypersurface; kwargs...) = RoutingFunction([h]; kwargs...)
 
+"""
+    denominator_exponent(r)
+
+Return the exponent `e` of the denominator `(1 + |x - c|^2)^e` of a routing function or of
+its gradient.
+"""
 denominator_exponent(r::RoutingFunction) = r.e
 ModelKit.variables(r::RoutingFunction) = r.projection_vars
 ModelKit.nvariables(r::RoutingFunction) = length(r.projection_vars)
@@ -96,12 +106,19 @@ function Base.show(io::IO, r::RoutingFunction)
         println(io, " Summands in numerator: projected hypersurfaces of degrees [", join(degree.(r.H), ", "), "] in ambient dimension ", nvariables(r.H[1]))
     end
     if !isnothing(r.G)
-        println(io, " Additional summands in numerator: ", join(r.G.compiled.system.expressions, ", "))
+        println(io, " Additional summands in numerator: ", join(_expressions(r.G), ", "))
     end
     println(io, " Denominator: ", (r.q)^r.e)
 end
 
 
+"""
+    evaluate(r::RoutingFunction, x)
+    r(x)
+
+Return the logarithm of the absolute value of the routing function at `x`, up to an additive
+constant.
+"""
 function ModelKit.evaluate(r::RoutingFunction, x, p = nothing)
     H = r.H
     e, c = r.e, r.c
@@ -153,6 +170,11 @@ function gradient!(u, r::RoutingFunction{TQ,TP,TC}, x, p = nothing) where {TQ,TP
     nothing
 end
 
+"""
+    gradient(r::RoutingFunction, x, p = nothing)
+
+Return the gradient of the logarithm of the routing function at `x`, minus the offset `p`.
+"""
 function gradient(r::RoutingFunction{TQ,TP,TC}, x, p = nothing) where {TQ,TP,TC}
     k = nvariables(r)
     u = zeros(ComplexF64, k)
@@ -172,7 +194,7 @@ function gradient_and_hessian!(u, U, r::RoutingFunction{TQ,TP,TC}, x, p = nothin
     # Denominator
     evaluate_and_jacobian!(u, U, ∇logqe, x)
 
-    # Known numberator
+    # Known numerator
     if !isnothing(∇logprodg)
         evaluate_and_jacobian!(gradient_temp, Hess_temp, ∇logprodg, x)
         u .+= gradient_temp
@@ -201,11 +223,22 @@ function gradient_and_hessian(r::RoutingFunction{TQ,TP,TC}, x, p = nothing) wher
     gradient_and_hessian!(u, U, r, x, p)
     u, U
 end
+"""
+    hessian(r::RoutingFunction, x)
+
+Return the Hessian of the logarithm of the routing function at `x`.
+"""
 hessian(r::RoutingFunction{TQ,TP,TC}, x, p = nothing) where {TQ,TP,TC} =
     gradient_and_hessian(r, x, p)[2]
 
 #########
 
+"""
+    RoutingGradient(r::RoutingFunction)
+
+The gradient of the logarithm of the routing function `r`, as a system whose zeros are the
+critical points of `r`.
+"""
 struct RoutingGradient <: HC.AbstractSystem
     r::RoutingFunction
 end
@@ -222,6 +255,11 @@ denominator_exponent(∇r::RoutingGradient) = ∇r.r.e
 
 evaluate(∇r::RoutingGradient, x, p = nothing) = gradient(∇r.r, x, p)
 evaluate!(u, ∇r::RoutingGradient, x, p = nothing) = gradient!(u, ∇r.r, x, p)
+"""
+    evaluate_and_jacobian(∇r::RoutingGradient, x)
+
+Return the gradient and the Hessian of the logarithm of the routing function at `x`.
+"""
 evaluate_and_jacobian(∇r::RoutingGradient, x, p = nothing) = gradient_and_hessian(∇r.r, x, p)
 evaluate_and_jacobian!(u, U, ∇r::RoutingGradient, x, p = nothing) = gradient_and_hessian!(u, U, ∇r.r, x, p)
 

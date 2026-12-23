@@ -1,5 +1,5 @@
 
-using Random, Plots, ProjectedHypersurfaces
+using Random, Plots, ImplicitPlots, ProjectedHypersurfaces
 mkpath("./results/two_discriminants");
 
 Random.seed!(1234)
