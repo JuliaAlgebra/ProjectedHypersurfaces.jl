@@ -22,9 +22,27 @@ struct PseudoWitnessSet{TF<:System,T<:Number,TT}
     tracker::TT
     track_report::Vector{Bool}
 end
+
+"""
+    degree(PWS::PseudoWitnessSet)
+
+Return the degree of the hypersurface represented by `PWS`.
+"""
 degree(PWS::PseudoWitnessSet) = length(PWS.πW)
+
+"""
+    total_dim(PWS::PseudoWitnessSet)
+
+Return the number of variables of the upstairs system of `PWS`.
+"""
 total_dim(PWS::PseudoWitnessSet) = size(PWS.F, 2)
 n_projection_variables(PWS::PseudoWitnessSet) = PWS.k
+
+"""
+    system(PWS::PseudoWitnessSet)
+
+Return the upstairs system of `PWS`, with the projection variables first.
+"""
 system(PWS::PseudoWitnessSet) = PWS.F
 Base.show(io::IO, PWS::PseudoWitnessSet) = 
     print(io, "Pseudo-witness set of a hypersurface of degree $(degree(PWS)) in ambient dimension $(PWS.k)")
@@ -112,7 +130,7 @@ function PseudoWitnessSet(
     # Restrict the ambient system to F([p + t * L.direction; w]) with p as the parameter.
     F_L = RestrictionToLineSystem(F, L.direction, k; compile = compile)
 
-    # Form πW (the projections of the upstairs witness points without dublicates)
+    # Form πW (the projections of the upstairs witness points without duplicates)
     # For each unique downstairs point, keep one fiber representative in in tZ
     unique_points = UniquePoints(first(tW)[2:k+1], 1)
     πW = Vector{Vector{ComplexF64}}()
@@ -217,7 +235,7 @@ end
 @doc raw"""
     track!(u::Vector{Vector{ComplexF64}}, PWS::PseudoWitnessSet, p::AbstractVector)
 
-Given a pseudo-witness set `PWS` and a point `p` in the downstairs space, move the line downstains so that
+Given a pseudo-witness set `PWS` and a point `p` in the downstairs space, move the line downstairs so that
 it passes through `p` and track the pseudo-witness points.
 
 The resulting points are stored in `u` and the success of each track is recorded in `PWS.track_report`.
@@ -266,13 +284,13 @@ end
 @doc raw"""
     trace_test(PWS::PseudoWitnessSet)
 
-Performs a trace test for completness of a pseudo-witness set; see [^LRS18] for details.
+Performs a trace test for completeness of a pseudo-witness set; see [^LRS18] for details.
 
 Returns a trace, which theoretically should be zero if and only if the pseudo-witness set
 is complete (has all the witness points, meaning that we have correctly computed the degree of the variety).
 
 Since we are working with floating point arithmetic, it will likely not be exactly zero.
-A very low trace (e.g. on the order of 1e-16) is a strong heutistic indication that the pseudo-witness set is complete,
+A very low trace (e.g. on the order of 1e-16) is a strong heuristic indication that the pseudo-witness set is complete,
 but does not constitute a proof.
 
 [^LRS18] Leykin, Anton, Jose Israel Rodriguez, and Frank Sottile. "Trace test." Arnold Mathematical Journal 4.1 (2018): 113-125.

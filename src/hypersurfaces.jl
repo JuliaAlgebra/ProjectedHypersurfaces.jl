@@ -17,7 +17,7 @@ set_warm_fiber_tracking!
 
 A hypersurface $\mathcal{H}$ in $\mathbb{C}^k$ that arises through projection of $(k-1)$-dimensional variety in a higher-dimensional ambient space.
 
-The hypersurface $\mathcal{H}$ is represented by a pseudowitness set.
+The hypersurface $\mathcal{H}$ is represented by a pseudo-witness set.
 """
 struct ProjectedHypersurface{TC} <: HC.AbstractSystem
     PWS::PseudoWitnessSet
@@ -44,13 +44,19 @@ function ProjectedHypersurface(
     ProjectedHypersurface{typeof(GC)}(PWS, projection_vars, GC)
 end
 
+@doc raw"""
+    degree(h::ProjectedHypersurface)
+
+Return the degree of the projected hypersurface `h`, that is, the number of points in its
+pseudo-witness set.
+"""
 degree(h::ProjectedHypersurface) = degree(h.PWS)
 
 
 @doc raw"""
     trace_test(h::ProjectedHypersurface)
 
-Performs a trace test to vertify completeness of the underlying pseduo-witness set and therefore correctness of the degree.
+Performs a trace test to verify completeness of the underlying pseudo-witness set and therefore correctness of the degree.
 A value close to zero (e.g., in the order to 1e-16) indicates that the pseudo-witness set is likely complete.
 
 See [`trace_test(::PseudoWitnessSet)`](@ref) for details.
@@ -234,7 +240,7 @@ function log_gradient_and_hessian!(u, U, h::ProjectedHypersurface{TC}, x, p = no
     JPF = GC.JPF
     contracted_hessian_system = GC.contracted_hessian_system
 
-    # Preallocated temporaries (to keep the Hessian computaion allocation-free)
+    # Preallocated temporaries (to keep the Hessian computation allocation-free)
     v0 = GC.v0
     S = GC.S
     Uvals = GC.Uvals
@@ -347,7 +353,21 @@ log_hessian(h::ProjectedHypersurface{TC}, x, p = nothing) where {TC} = log_gradi
 Return cumulative fibre-tracking diagnostics for this hypersurface evaluator.
 """
 fiber_tracking_stats(h::ProjectedHypersurface) = fiber_tracking_stats(h.GC)
+
+"""
+    reset_fiber_cache!(h::ProjectedHypersurface)
+
+Discard the cached pseudo-witness fibre and reset the statistics reported by
+[`fiber_tracking_stats`](@ref).
+"""
 reset_fiber_cache!(h::ProjectedHypersurface) = reset_fiber_cache!(h.GC)
+
+"""
+    set_warm_fiber_tracking!(h::ProjectedHypersurface, enabled::Bool)
+
+Choose whether an evaluation continues the fibre of the previous evaluation (`true`, the
+default) or always tracks from the pseudo-witness set (`false`).
+"""
 set_warm_fiber_tracking!(h::ProjectedHypersurface, enabled::Bool) =
     set_warm_fiber_tracking!(h.GC, enabled)
 

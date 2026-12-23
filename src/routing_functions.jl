@@ -81,6 +81,12 @@ function RoutingFunction(
 end
 RoutingFunction(h::ProjectedHypersurface; kwargs...) = RoutingFunction([h]; kwargs...)
 
+"""
+    denominator_exponent(r)
+
+Return the exponent `e` of the denominator `(1 + |x - c|^2)^e` of a routing function or of
+its gradient.
+"""
 denominator_exponent(r::RoutingFunction) = r.e
 ModelKit.variables(r::RoutingFunction) = r.projection_vars
 ModelKit.nvariables(r::RoutingFunction) = length(r.projection_vars)
@@ -102,6 +108,13 @@ function Base.show(io::IO, r::RoutingFunction)
 end
 
 
+"""
+    evaluate(r::RoutingFunction, x)
+    r(x)
+
+Return the logarithm of the absolute value of the routing function at `x`, up to an additive
+constant.
+"""
 function ModelKit.evaluate(r::RoutingFunction, x, p = nothing)
     H = r.H
     e, c = r.e, r.c
@@ -153,6 +166,11 @@ function gradient!(u, r::RoutingFunction{TQ,TP,TC}, x, p = nothing) where {TQ,TP
     nothing
 end
 
+"""
+    gradient(r::RoutingFunction, x, p = nothing)
+
+Return the gradient of the logarithm of the routing function at `x`, minus the offset `p`.
+"""
 function gradient(r::RoutingFunction{TQ,TP,TC}, x, p = nothing) where {TQ,TP,TC}
     k = nvariables(r)
     u = zeros(ComplexF64, k)
@@ -172,7 +190,7 @@ function gradient_and_hessian!(u, U, r::RoutingFunction{TQ,TP,TC}, x, p = nothin
     # Denominator
     evaluate_and_jacobian!(u, U, ∇logqe, x)
 
-    # Known numberator
+    # Known numerator
     if !isnothing(∇logprodg)
         evaluate_and_jacobian!(gradient_temp, Hess_temp, ∇logprodg, x)
         u .+= gradient_temp
@@ -201,11 +219,22 @@ function gradient_and_hessian(r::RoutingFunction{TQ,TP,TC}, x, p = nothing) wher
     gradient_and_hessian!(u, U, r, x, p)
     u, U
 end
+"""
+    hessian(r::RoutingFunction, x)
+
+Return the Hessian of the logarithm of the routing function at `x`.
+"""
 hessian(r::RoutingFunction{TQ,TP,TC}, x, p = nothing) where {TQ,TP,TC} =
     gradient_and_hessian(r, x, p)[2]
 
 #########
 
+"""
+    RoutingGradient(r::RoutingFunction)
+
+The gradient of the logarithm of the routing function `r`, as a system whose zeros are the
+critical points of `r`.
+"""
 struct RoutingGradient <: HC.AbstractSystem
     r::RoutingFunction
 end
@@ -222,6 +251,11 @@ denominator_exponent(∇r::RoutingGradient) = ∇r.r.e
 
 evaluate(∇r::RoutingGradient, x, p = nothing) = gradient(∇r.r, x, p)
 evaluate!(u, ∇r::RoutingGradient, x, p = nothing) = gradient!(u, ∇r.r, x, p)
+"""
+    evaluate_and_jacobian(∇r::RoutingGradient, x)
+
+Return the gradient and the Hessian of the logarithm of the routing function at `x`.
+"""
 evaluate_and_jacobian(∇r::RoutingGradient, x, p = nothing) = gradient_and_hessian(∇r.r, x, p)
 evaluate_and_jacobian!(u, U, ∇r::RoutingGradient, x, p = nothing) = gradient_and_hessian!(u, U, ∇r.r, x, p)
 

@@ -581,7 +581,7 @@ end
     @var a b x
     F = System([x^2+a*x+b, 2*x+a], variables=[a, b, x])
 
-    # Use a horizontal line to form the wintess set
+    # Use a horizontal line to form the witness set
     L = ProjectedHypersurfaces.Line(ComplexF64[2, 3], ComplexF64[1, 0])
     PWS = PseudoWitnessSet(F, 2; L=L)
     h = ProjectedHypersurface(F, [a, b]; PWS=PWS)
@@ -607,7 +607,7 @@ end
     @test degree(h) == 2
 
     # When we move the line to pass through (1,1), one witness point goes to infinity
-    # The single reamining witness point is not enough for valuation
+    # The single remaining witness point is not enough for valuation
     @test isnan(log_evaluate(h, [1, 1]))
     @test count(h.PWS.track_report) == 1
     @test !h.GC.fiber_valid
@@ -616,7 +616,13 @@ end
     @test [1, 1] ∈ h
     @test_throws ErrorException membership([0.0, 0.0], h)
 
-    # We can still use membership testing after having enountered a lost path
+    # We can still use membership testing after having encountered a lost path
     @test [1.0, 2.0] ∉ h
     @test count(h.PWS.track_report) == 2
+end
+
+@testset "HomotopyContinuation names remain usable" begin
+    @var x
+    @test degree(x^2 + 1) == 2
+    @test length(solutions(solve(System([x^2 - 1]); show_progress = false))) == 2
 end
