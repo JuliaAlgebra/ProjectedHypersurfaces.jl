@@ -22,6 +22,7 @@ end
         e::Union{Int,Nothing} = nothing,
         c::Union{Vector,Nothing} = nothing,
         g::Union{Vector{Expression},Vector{Variable},Nothing} = nothing,
+        seed::Union{Integer,Nothing} = nothing,
     )
 
 Construct a routing function for a collection of projected hypersurfaces `H`. The routing function is defined as
@@ -35,7 +36,8 @@ Input arguments:
 Keyword arguments:
 - `e`: The exponent of the denominator. If not provided, it is automatically set to be greater than the degree of the numerator.
 - `c`: A vector in the ambient space. If not provided, it is randomly generated
-- `g`: A vector of additional polynomials to include in the numerator. 
+- `g`: A vector of additional polynomials to include in the numerator.
+- `seed`: an integer makes the random choice of `c` reproducible.
 
 """
 function RoutingFunction(
@@ -43,7 +45,9 @@ function RoutingFunction(
     e::Union{Int,Nothing} = nothing,
     c::Union{Vector,Nothing} = nothing,
     g::Union{Vector{Expression},Vector{Variable},Nothing} = nothing,
+    seed::Union{Integer,Nothing} = nothing,
 )
+    isnothing(seed) || Random.seed!(seed)
 
     projection_vars = H[1].projection_vars
 

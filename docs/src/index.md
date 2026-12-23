@@ -42,6 +42,8 @@ Order = [:type, :function]
 
 ## Plotting
 
+Plotting requires `using Plots, ImplicitPlots` in addition to `using ProjectedHypersurfaces`.
+
 ```@autodocs
 Modules = [ProjectedHypersurfaces]
 Pages = ["plotting.jl"]

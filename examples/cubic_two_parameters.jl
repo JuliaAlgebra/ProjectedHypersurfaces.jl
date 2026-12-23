@@ -1,4 +1,4 @@
-using Random, Plots, ProjectedHypersurfaces
+using Random, Plots, ImplicitPlots, ProjectedHypersurfaces
 mkpath("./results/cubic_two_parameters");
 
 Random.seed!(0x8b868320)

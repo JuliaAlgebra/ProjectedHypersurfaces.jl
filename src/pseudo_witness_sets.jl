@@ -69,7 +69,8 @@ function PseudoWitnessSet(
     start_system::Symbol = :total_degree,
     compile::Union{Bool,Symbol} = :mixed,
     filter_condition::Union{Function,Nothing} = nothing,
-    generic_witness_set::Union{WitnessSet,Nothing} = nothing
+    generic_witness_set::Union{WitnessSet,Nothing} = nothing,
+    threading::Bool = Threads.nthreads() > 1
 )
     
     n = size(F, 2)
@@ -77,7 +78,7 @@ function PseudoWitnessSet(
     if isnothing(generic_witness_set)
         
         L_generic = rand_subspace(size(F, 2); codim = k - 1)
-        generic_witness_result = HC.solve(F, target_subspace = L_generic, start_system = start_system)
+        generic_witness_result = HC.solve(F; target_subspace = L_generic, start_system, threading)
 
         # Check for singular solutions
         if _nsingular(generic_witness_result) > 0
@@ -103,10 +104,11 @@ function PseudoWitnessSet(
         L = Line(randn(ComplexF64, k), randn(ComplexF64, k))
     end
     lifted_linear_subspace = LinearSubspace(hcat(L.linear_subspace.extrinsic.A, zeros(k-1, n-k)), L.linear_subspace.extrinsic.b)
-    E = HC.solve(F, W_generic, start_subspace = L_generic, target_subspace = lifted_linear_subspace)
+    E = HC.solve(F, W_generic; start_subspace = L_generic,
+                 target_subspace = lifted_linear_subspace, threading)
     
     # Repopulate the solution set via monodromy (safety feature if solutions were lost)
-    M = monodromy_solve(F, solutions(E), lifted_linear_subspace)
+    M = monodromy_solve(F, solutions(E), lifted_linear_subspace; threading)
 
     # Unprojected pseudo-witness points
     W = solutions(M)

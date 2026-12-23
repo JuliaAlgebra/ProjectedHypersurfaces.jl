@@ -3,6 +3,7 @@ using HomotopyContinuation, LinearAlgebra, ProgressMeter
 # `import` rather than `using`: the SciML packages export their own `solve`, which would
 # make `solve` ambiguous and hide HomotopyContinuation's from users of this package.
 import OrdinaryDiffEq, SciMLBase
+import Random
 import Graphs
 
 const HC = HomotopyContinuation
@@ -40,6 +41,10 @@ include("critical_points.jl")
 include("ode_solving.jl")
 include("regions.jl")
 include("plotting.jl")
+
+function __init__()
+    Base.Experimental.register_error_hint(_plotting_hint, MethodError)
+end
 
 
 

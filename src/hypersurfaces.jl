@@ -29,15 +29,18 @@ function ProjectedHypersurface(
     projection_vars;
     PWS::Union{Nothing, PseudoWitnessSet} = nothing,
     start_system_for_PWS::Symbol = :polyhedral,
-    compile::Union{Bool,Symbol} = :mixed
+    compile::Union{Bool,Symbol} = :mixed,
+    seed::Union{Integer,Nothing} = nothing,
 )
+    isnothing(seed) || Random.seed!(seed)
 
     all_vars = ModelKit.variables(F)
     x_vars = setdiff(all_vars, projection_vars)
     F_ordered = System(F.expressions, variables = [projection_vars; x_vars])
     k = length(projection_vars)
     if isnothing(PWS)
-        PWS = PseudoWitnessSet(F_ordered, k; start_system = start_system_for_PWS, compile = compile)
+        PWS = PseudoWitnessSet(F_ordered, k; start_system = start_system_for_PWS, compile = compile,
+                               threading = isnothing(seed) && Threads.nthreads() > 1)
     end
     GC = GradientCache(PWS)
 

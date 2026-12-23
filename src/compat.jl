@@ -114,9 +114,9 @@ end
     # implemented in `routing_solver_v3.jl`
 
     _monodromy_solver(H, options) = options
-    _monodromy(options, H, S0, rhs0) = _routing_monodromy(H.∇r, S0, rhs0, options)
+    _monodromy(options, H, S0, rhs0; kwargs...) = _routing_monodromy(H.∇r, S0, rhs0, options)
     _newton(∇r, x, rhs; max_iters = 20) = _routing_newton(∇r, x, rhs; max_iters = max_iters)
-    _track(H, starts, p, q) = _routing_track_all(H.∇r, starts, ComplexF64.(p), ComplexF64.(q))
+    _track(H, starts, p, q; kwargs...) = _routing_track_all(H.∇r, starts, ComplexF64.(p), ComplexF64.(q))
 
 else
 
@@ -187,17 +187,18 @@ else
         MS
     end
 
-    _monodromy(MS, H, S0, rhs0) = monodromy_solve(MS, S0, rhs0, rand(UInt32))
+    _monodromy(MS, H, S0, rhs0; verbose, threading) =
+        monodromy_solve(MS, S0, rhs0, rand(UInt32); show_progress = verbose, threading)
 
     function _newton(∇r, x, rhs; max_iters = 20)
         result = newton(∇r, x, rhs; max_iters = max_iters)
         HC.is_success(result), HC.solution(result)
     end
 
-    function _track(H, starts, p, q)
+    function _track(H, starts, p, q; verbose, threading)
         start_parameters!(H, p)
         target_parameters!(H, q)
-        HC.solve(H, starts)
+        HC.solve(H, starts; show_progress = verbose, threading)
     end
 
 end

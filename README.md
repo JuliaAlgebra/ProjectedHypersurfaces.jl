@@ -232,7 +232,7 @@ julia> partition(roadmap)
 The roadmap also allows a *membership test* for points in the complement by tracing them via gradient flow and determining which region's routing points they converge to.
 
 ```julia-repl
-julia> membership(roadmap, [1, 1])
+julia> membership([1, 1], roadmap)
 Region 2
 ========
 • 1 routing point(s)
@@ -244,9 +244,25 @@ The resulting roadmap is illustrated by the following picture.
 
 <img src="figures/quadratic.svg" height="200px"/>
 
+To reproduce a result exactly, pass `seed` to `ProjectedHypersurface`, `RoutingFunction` and `critical_points`.
+
+### Plotting
+
+Plotting is loaded only when needed. Install `Plots` and `ImplicitPlots` and load them next to the package:
+
+```julia
+using ProjectedHypersurfaces, Plots, ImplicitPlots
+generate_plot(r, result, roadmap)
+```
+
 ## Further examples
 
-The following pictures show gradient roadmaps for other examples of discriminants. Code for computing the roadmaps with `ProjectedHypersurfaces.jl` can be found in the `examples` directory.
+The following pictures show gradient roadmaps for other examples of discriminants. Code for computing the roadmaps with `ProjectedHypersurfaces.jl` can be found in the `examples` directory. The examples have their own environment; from the root of the repository run
+
+```
+julia --project=examples -e 'using Pkg; Pkg.instantiate()'
+julia --project=examples examples/quadratic.jl
+```
 
 <p align="center"><img src="figures/cubic.svg" height="180px"/><img src="figures/kuramoto_zoomed_in.svg" height="180px"/><img src="figures/3RPR_zoomed_in.svg" height="180px"/></p>
 

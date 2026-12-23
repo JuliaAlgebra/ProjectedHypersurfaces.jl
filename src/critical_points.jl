@@ -20,6 +20,7 @@ Start solutions are first collected by applying Newton's method to ``∇r = rhs0
 
 # Keyword arguments
 - `verbose = true`: print progress information.
+- `seed = nothing`: an integer makes the computation reproducible. It reseeds the global random number generator and disables multithreading.
 - `flow_start_points`: list of real vectors of length `k` for gradient flow (default: 100 independent standard normal points). Pass `[]` to skip gradient flow.
 - `newton_start_points`: list of vectors of length `k` for Newton's method (default: 10 independent standard normal points). Pass `[]` to skip Newton's method.
 - `monodromy_at_zero = false`: run monodromy at the right-hand side ``0`` instead of a random one.
@@ -37,8 +38,9 @@ function critical_points(
     S0::Union{AbstractVector{<:AbstractVector{<:Number}},Nothing} = nothing,
     rhs0::Union{AbstractVector{<:Number},Nothing} = nothing;
     verbose = true,
-    flow_start_points = [randn(nvariables(r)) for _ in 1:100],
-    newton_start_points = [randn(nvariables(r)) for _ in 1:10],
+    seed::Union{Integer,Nothing} = nothing,
+    flow_start_points = nothing,
+    newton_start_points = nothing,
     monodromy_at_zero = false,
     max_loops_no_progress = 15,
     options = MonodromyOptions(
@@ -46,6 +48,18 @@ function critical_points(
         max_loops_no_progress = max_loops_no_progress
     ),
 )
+
+    if !isnothing(seed)
+        Random.seed!(seed)
+        foreach(reset_fiber_cache!, r.H)
+    end
+    threading = isnothing(seed) && Threads.nthreads() > 1
+    if isnothing(flow_start_points)
+        flow_start_points = [randn(nvariables(r)) for _ in 1:100]
+    end
+    if isnothing(newton_start_points)
+        newton_start_points = [randn(nvariables(r)) for _ in 1:10]
+    end
 
     ∇r = RoutingGradient(r)
 
@@ -63,12 +77,15 @@ function critical_points(
         flow_start_points = flow_start_points,
         newton_start_points = newton_start_points,
         monodromy_at_zero = monodromy_at_zero,
+        threading = threading,
     )
 
     # Step 3: Solve and trace to critical points
     return _solve_and_trace(
         ∇r, MS, H, S0, rhs0, new_pts;
         monodromy_at_zero = monodromy_at_zero,
+        verbose = verbose,
+        threading = threading,
     )
 end
 
@@ -129,6 +146,7 @@ function _expand_start_solutions(
     flow_start_points,
     newton_start_points,
     monodromy_at_zero = false,
+    threading = Threads.nthreads() > 1,
 )
     k = size(∇r, 2)
     new_pts = Vector{ComplexF64}[]
@@ -143,7 +161,7 @@ function _expand_start_solutions(
     verbose && println("Expanding start solutions via Newton's method...")
     newton_success_count = 0
     start_pt = zeros(ComplexF64, k)
-    ProgressMeter.@showprogress for start_point in newton_start_points
+    ProgressMeter.@showprogress enabled = verbose for start_point in newton_start_points
             start_pt .= start_point # reuse the buffer without modifying the supplied point
             # Newton's method on each initial guess
             try
@@ -182,7 +200,7 @@ function _expand_start_solutions(
 
     gradient_success_count = 0
     start_pt = zeros(k)
-    ProgressMeter.@showprogress for start_point in flow_start_points
+    ProgressMeter.@showprogress enabled = verbose for start_point in flow_start_points
         try
             start_pt .= start_point # reuse the buffer without modifying the supplied point
             prob = SciMLBase.ODEProblem(g, start_pt, tspan)
@@ -205,7 +223,9 @@ function _expand_start_solutions(
     isempty(new_pts) && return S0, new_pts
 
     if !monodromy_at_zero
-        S0_new_sols = solutions(_track(H, new_pts, zeros(ComplexF64, length(rhs0)), rhs0))
+        S0_new_sols = solutions(
+            _track(H, new_pts, zeros(ComplexF64, length(rhs0)), rhs0; verbose, threading),
+        )
         number_of_old_sols = length(S0)
         S0 = HC.unique_points([S0; S0_new_sols])
         verbose && println(
@@ -232,15 +252,18 @@ function _solve_and_trace(
     rhs0::AbstractVector{<:Number},
     new_pts::AbstractVector{<:AbstractVector{<:Number}};
     monodromy_at_zero = false,
+    verbose = true,
+    threading = Threads.nthreads() > 1,
 )
     ### Monodromy
-    mon_result = _monodromy(MS, H, S0, rhs0)
+    mon_result = _monodromy(MS, H, S0, rhs0; verbose, threading)
 
     ### Trace to ∇r=0
     if !monodromy_at_zero
         intermediate_rhs = randn(ComplexF64, length(rhs0))
-        result_intermediate = _track(H, solutions(mon_result), rhs0, intermediate_rhs)
-        result = _track(H, solutions(result_intermediate), intermediate_rhs, zeros(ComplexF64, length(rhs0)))
+        result_intermediate = _track(H, solutions(mon_result), rhs0, intermediate_rhs; verbose, threading)
+        result = _track(H, solutions(result_intermediate), intermediate_rhs,
+                        zeros(ComplexF64, length(rhs0)); verbose, threading)
         routing_points = real_solutions(result)
 
         # Make sure none of the routing points found via gradient flow are lost
