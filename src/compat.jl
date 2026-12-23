@@ -34,6 +34,8 @@ end
 @static if HC_V3
 
     const FixedSystem = HC.InterpretedSystem
+    # The system whose derivatives are needed; v3 has no compiled systems.
+    const DerivativeSystem = HC.InterpretedSystem
     _fixed_system(F::System) = HC.InterpretedSystem(F)
     _expressions(F::FixedSystem) = expressions(F.system)
 
@@ -162,6 +164,8 @@ end
 else
 
     const FixedSystem = MixedSystem
+    # The system whose derivatives are needed. Compiled code is faster than the interpreter.
+    const DerivativeSystem = HC.CompiledSystem
     _fixed_system(F::System) = fixed(F)
     _expressions(F::FixedSystem) = F.compiled.system.expressions
 
