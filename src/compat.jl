@@ -26,9 +26,7 @@ end
 
 @static if HC_V3
 
-    const EvaluationSystem = HC.InterpretedSystem
     const FixedSystem = HC.InterpretedSystem
-    _evaluation_system(F::System) = HC.InterpretedSystem(F)
     _fixed_system(F::System) = HC.InterpretedSystem(F)
     _expressions(F::FixedSystem) = expressions(F.system)
 
@@ -120,9 +118,7 @@ end
 
 else
 
-    const EvaluationSystem = HC.CompiledSystem
     const FixedSystem = MixedSystem
-    _evaluation_system(F::System) = HC.CompiledSystem(F)
     _fixed_system(F::System) = fixed(F)
     _expressions(F::FixedSystem) = F.compiled.system.expressions
 

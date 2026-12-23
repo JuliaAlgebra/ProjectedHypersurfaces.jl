@@ -140,83 +140,90 @@ The optional argument `p` is ignored.
 function log_evaluate(h::ProjectedHypersurface{TC}, x, p = nothing) where {TC}
     PWS, GC = h.PWS, h.GC
 
-    S = GC.S
-
     track!(GC, PWS, x) || return NaN
 
     u = 0.0
-
-    #@inbounds @simd 
-    for si in S 
-        u += -log(abs(si))
+    for w in GC.line_hypersurface_intersections
+        u += log(abs(w[1]))
     end
 
     u
 end
 
+# Assemble the Jacobian of F with respect to w = [t; u] at the fibre point w, factorise it and
+# solve the adjoint system Jwᵀ λ = e₁. Returns `false` if the Jacobian is singular.
+function _factorize_fiber!(GC::GradientCache, PWS::PseudoWitnessSet, p, w)
+    k = n_projection_variables(PWS)
+    N, n = size(PWS.F)
+    b = PWS.L.direction
+    x, Jx, Jw, λ = GC.x, GC.Jx, GC.Jw, GC.λ
+
+    t = w[1]
+    @inbounds for i = 1:k
+        x[i] = p[i] + t * b[i]
+    end
+    @inbounds for i = (k+1):n
+        x[i] = w[i-k+1]
+    end
+    evaluate_and_jacobian!(GC.residual, Jx, GC.F, x)
+
+    @inbounds for row = 1:N
+        d = zero(ComplexF64)
+        for i = 1:k
+            d += Jx[row, i] * b[i]
+        end
+        Jw[row, 1] = d
+    end
+    @inbounds for col = 2:N, row = 1:N
+        Jw[row, col] = Jx[row, k+col-1]
+    end
+
+    _, _, info = LinearAlgebra.LAPACK.getrf!(Jw, GC.ipiv)
+    info == 0 || return false
+
+    fill!(λ, zero(ComplexF64))
+    λ[1] = one(ComplexF64)
+    LinearAlgebra.LAPACK.getrs!('T', Jw, GC.ipiv, λ)
+    true
+end
+
 function log_gradient!(u, h::ProjectedHypersurface{TC}, x, p = nothing) where {TC}
-    
+
     PWS, GC = h.PWS, h.GC
-
-    # Use cached symbolic objects and arrays
-    JsuF = GC.JsuF
-    adjoint_gradient_system = GC.adjoint_gradient_system
-
-    v0 = GC.v0
-    S = GC.S
-    Uvals = GC.Uvals
-    adjoint_rhs = GC.adjoint_rhs
-    JsuF_vals = GC.JsuF_vals
-    adjoint_gradient_input = GC.adjoint_gradient_input
-    adjoint_gradient_vals = GC.adjoint_gradient_vals
-
     N = size(PWS.F, 1)
     k = n_projection_variables(PWS)
 
     u .= zero(eltype(u))
 
-    # `track!` restores or computes both the tracked intersections and the cached S/Uvals data.
     if !track!(GC, PWS, x) || !GC.fiber_regular
         fill!(u, NaN)
         return nothing
     end
 
-    # Adjoint implicit differentiation.  If J = G_(s,u) and Jᵀλ = e₁, then
-    # -∂s/∂β = λᵀG_β, which is precisely one fibre contribution to
-    # ∇log|h|.  This needs one solve rather than 2k forward sensitivity solves.
-    for i = 1:length(S)
+    # Adjoint implicit differentiation: ∂t/∂p = -λᵀ F_p, so one solve per fibre point
+    # gives its contribution (∂t/∂p)/t to ∇log|h|.
+    for (j, w) in enumerate(GC.line_hypersurface_intersections)
 
-        if !PWS.track_report[i] # skip if i-th track failed
-            continue
-        end
+        PWS.track_report[j] || continue # skip if j-th track failed
 
-        _fill_v0!(v0, S, Uvals, x, i)
-
-        # Evaluate the fused derivative blocks and unpack them into the working arrays.
-        JsuF_temp = GC.JsuF_temp
-        _evaluate_fused_columns!(JsuF_temp, JsuF_vals, JsuF, v0, N, N)
-
-        fill!(adjoint_rhs, zero(ComplexF64))
-        adjoint_rhs[1] = one(ComplexF64)
-        _, ipiv, info = LinearAlgebra.LAPACK.getrf!(JsuF_temp, GC.ipiv)
-        if info != 0
+        if !_factorize_fiber!(GC, PWS, x, w)
             fill!(u, NaN)
             return nothing
         end
-        LinearAlgebra.LAPACK.getrs!('T', JsuF_temp, ipiv, adjoint_rhs)
-
-        _fill_adjoint_gradient_input!(adjoint_gradient_input, v0, adjoint_rhs)
-        evaluate!(adjoint_gradient_vals, adjoint_gradient_system, adjoint_gradient_input)
-        u .+= adjoint_gradient_vals
+        @inbounds for c = 1:k
+            d = zero(ComplexF64)
+            for row = 1:N
+                d += GC.λ[row] * GC.Jx[row, c]
+            end
+            u[c] -= d / w[1]
+        end
     end
-
 
     if !isnothing(p)
         @inbounds for ii = 1:length(u)
             u[ii] -= p[ii]
         end
     end
-
 
     nothing
 end
@@ -237,88 +244,84 @@ end
 function log_gradient_and_hessian!(u, U, h::ProjectedHypersurface{TC}, x, p = nothing) where {TC}
 
     PWS, GC = h.PWS, h.GC
-
-    # Use cached symbolic objects and arrays
-    JsuF = GC.JsuF
-    JPF = GC.JPF
-    contracted_hessian_system = GC.contracted_hessian_system
-
-    # Preallocated temporaries (to keep the Hessian computation allocation-free)
-    v0 = GC.v0
-    S = GC.S
-    Uvals = GC.Uvals
-    SP = GC.SP
-    SB = GC.SB
-    UP = GC.UP
-    UB = GC.UB
-    rhs1, adjoint_rhs = GC.rhs1, GC.adjoint_rhs
-    JsuF_vals, JPF_vals = GC.JsuF_vals, GC.JPF_vals
-    contracted_hessian_input = GC.contracted_hessian_input
-    contracted_hessian_vals = GC.contracted_hessian_vals
-
+    N, n = size(PWS.F)
     k = n_projection_variables(PWS)
-    N = size(PWS.F, 1)
+    b = PWS.L.direction
+    Jw, λ, Z, V = GC.Jw, GC.λ, GC.Z, GC.V
+    data, diagonal, mixed = GC.taylor_x.data, GC.taylor_diagonal, GC.taylor_mixed
 
     u .= zero(eltype(u))
     U .= zero(eltype(U))
 
-    # `track!` restores or computes both the tracked intersections and the cached S/Uvals data.
     if !track!(GC, PWS, x) || !GC.fiber_regular
         fill!(u, NaN)
         fill!(U, NaN)
         return nothing
     end
 
-    #Obtain gradients of S and U with respect to p and β
-    for i = 1:length(S)
+    for (j, w) in enumerate(GC.line_hypersurface_intersections)
 
-        if !PWS.track_report[i] # skip if i-th track failed
-            continue
-        end
+        PWS.track_report[j] || continue # skip if j-th track failed
 
-        _fill_v0!(v0, S, Uvals, x, i)
-
-        # Evaluate the fused first-derivative blocks and unpack them into working storage.
-        JsuF_temp = GC.JsuF_temp
-        _evaluate_fused_columns!(JsuF_temp, JsuF_vals, JsuF, v0, N, N)
-
-        JPF_temp = GC.JPF_temp
-        _evaluate_fused_columns!(JPF_temp, JPF_vals, JPF, v0, N, k)
-
-        # Solve for z_p. For G(s,u;p,b) = F(p + b/s,u),
-        # G_b = G_p / s and hence z_b = z_p / s.
-        @inbounds for col = 1:k, row = 1:N
-            rhs1[row, col] = -JPF_temp[row, col]
-        end
-        # In-place linear solving with pre-allocated pivot vector
-        _, ipiv, info = LinearAlgebra.LAPACK.getrf!(JsuF_temp, GC.ipiv)
-        if info != 0
+        if !_factorize_fiber!(GC, PWS, x, w)
             fill!(u, NaN)
             fill!(U, NaN)
             return nothing
         end
-        LinearAlgebra.LAPACK.getrs!('N', JsuF_temp, ipiv, view(rhs1, :, 1:k))
-        @inbounds for col = 1:k, row = 1:N
-            rhs1[row, k + col] = rhs1[row, col] / S[i]
+
+        # first derivatives of the fibre point: Jw * Z = -F_p
+        @inbounds for c = 1:k, row = 1:N
+            Z[row, c] = -GC.Jx[row, c]
+        end
+        LinearAlgebra.LAPACK.getrs!('N', Jw, GC.ipiv, Z)
+
+        # V[:, c] = ∂x/∂p_c for x = [p + t * b; u]
+        @inbounds for c = 1:k
+            for i = 1:k
+                V[i, c] = (i == c) + Z[1, c] * b[i]
+            end
+            for i = (k+1):n
+                V[i, c] = Z[i-k+1, c]
+            end
         end
 
-        _copy_rhs1_blocks!(SP, SB, UP, UB, rhs1, i)
-        @inbounds @simd for jj = 1:k
-            u[jj] -= SB[i, jj]
+        # second order coefficients ½ D²F[v, v] along each column of V
+        @inbounds for i = 1:n
+            data[1, i] = GC.x[i]
+            data[3, i] = 0
+        end
+        for c = 1:k
+            @inbounds for i = 1:n
+                data[2, i] = V[i, c]
+            end
+            # (HomotopyContinuation only returns the top coefficient for a `Vector`)
+            taylor!(mixed, Val(2), GC.F, GC.taylor_x, nothing)
+            copyto!(view(diagonal, :, c), mixed)
         end
 
-        # Finish this fibre while its LU factors and input are still in the
-        # workspaces. The factors and sensitivities above remain cached.
-        fill!(adjoint_rhs, zero(ComplexF64))
-        adjoint_rhs[1] = one(ComplexF64)
-        LinearAlgebra.LAPACK.getrs!('T', JsuF_temp, ipiv, adjoint_rhs)
-
-        _fill_contracted_hessian_input!(
-            contracted_hessian_input, v0, adjoint_rhs, SP, UP, SB, UB, i,
-        )
-        evaluate!(contracted_hessian_vals, contracted_hessian_system, contracted_hessian_input)
-        @inbounds for b = 1:k, a = 1:k
-            U[a, b] += contracted_hessian_vals[(b - 1) * k + a]
+        # ∂²t/∂p_r∂p_c = -λᵀ D²F[v_r, v_c], with the mixed terms obtained by polarisation
+        t = w[1]
+        for c = 1:k, r = 1:c
+            d2 = zero(ComplexF64)
+            if r == c
+                @inbounds for row = 1:N
+                    d2 += 2 * λ[row] * diagonal[row, c]
+                end
+            else
+                @inbounds for i = 1:n
+                    data[2, i] = V[i, r] + V[i, c]
+                end
+                taylor!(mixed, Val(2), GC.F, GC.taylor_x, nothing)
+                @inbounds for row = 1:N
+                    d2 += λ[row] * (mixed[row] - diagonal[row, r] - diagonal[row, c])
+                end
+            end
+            value = -d2 / t - (Z[1, r] / t) * (Z[1, c] / t)
+            U[r, c] += value
+            r == c || (U[c, r] += value)
+        end
+        @inbounds for c = 1:k
+            u[c] += Z[1, c] / t
         end
     end
 
@@ -373,91 +376,3 @@ default) or always tracks from the pseudo-witness set (`false`).
 """
 set_warm_fiber_tracking!(h::ProjectedHypersurface, enabled::Bool) =
     set_warm_fiber_tracking!(h.GC, enabled)
-
-
-
-# Helpers for the fused derivative systems in GradientCache. They unpack one flat evaluation
-# buffer into the matrix and tensor layouts used by the local linear algebra.
-@inline function _fill_v0!(v0, S, Uvals, x, idx)
-    v0[1] = S[idx]
-    @inbounds for ii = 1:size(Uvals, 1)
-        v0[1 + ii] = Uvals[ii, idx]
-    end
-    @inbounds for ii = 1:length(x)
-        v0[1 + size(Uvals, 1) + ii] = x[ii]
-    end
-    v0
-end
-
-@inline function _fill_adjoint_gradient_input!(dest, v0, λ)
-    offset = 0
-    @inbounds for i in eachindex(v0)
-        dest[offset + i] = v0[i]
-    end
-    offset += length(v0)
-    @inbounds for i in eachindex(λ)
-        dest[offset + i] = λ[i]
-    end
-    dest
-end
-
-@inline function _fill_contracted_hessian_input!(dest, v0, λ, SP, UP, SB, UB, idx)
-    offset = 0
-    @inbounds for i in eachindex(v0)
-        dest[offset + i] = v0[i]
-    end
-    offset += length(v0)
-    @inbounds for i in eachindex(λ)
-        dest[offset + i] = λ[i]
-    end
-    offset += length(λ)
-
-    # vec(x_p), column-major, with x=(s,u).
-    k = size(SP, 2)
-    N = size(UP, 2) + 1
-    @inbounds for a = 1:k
-        dest[offset + (a - 1) * N + 1] = SP[idx, a]
-        for row = 2:N
-            dest[offset + (a - 1) * N + row] = UP[idx, row - 1, a]
-        end
-    end
-    offset += N * k
-
-    # vec(x_β), column-major.
-    @inbounds for b = 1:k
-        dest[offset + (b - 1) * N + 1] = SB[idx, b]
-        for row = 2:N
-            dest[offset + (b - 1) * N + row] = UB[idx, row - 1, b]
-        end
-    end
-    dest
-end
-
-@inline function _unpack_fused_columns!(dest, vals, nrows, ncols)
-    for col = 1:ncols
-        offset = (col - 1) * nrows
-        @inbounds for row = 1:nrows
-            dest[row, col] = vals[offset + row]
-        end
-    end
-    dest
-end
-
-@inline function _evaluate_fused_columns!(dest, vals, F, x, nrows, ncols)
-    evaluate!(vals, F, x)
-    _unpack_fused_columns!(dest, vals, nrows, ncols)
-end
-
-@inline function _copy_rhs1_blocks!(SP, SB, UP, UB, rhs1, idx)
-    @inbounds @simd for jj = 1:size(SP, 2)
-        SP[idx, jj] = rhs1[1, jj]
-        SB[idx, jj] = rhs1[1, size(SP, 2) + jj]
-    end
-    @inbounds for ii = 1:size(rhs1, 1) - 1
-        for jj = 1:size(SP, 2)
-            UP[idx, ii, jj] = rhs1[1 + ii, jj]
-            UB[idx, ii, jj] = rhs1[1 + ii, size(SP, 2) + jj]
-        end
-    end
-    nothing
-end

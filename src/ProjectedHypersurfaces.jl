@@ -20,6 +20,7 @@ import HomotopyContinuation.evaluate!
 import HomotopyContinuation.evaluate_and_jacobian!
 import HomotopyContinuation.evaluate
 import HomotopyContinuation.taylor!
+import HomotopyContinuation: InterpretedSystem, TaylorVector
 import HomotopyContinuation.ModelKit.evaluate
 import HomotopyContinuation.ModelKit.nvariables
 import HomotopyContinuation.ModelKit.variables

@@ -234,25 +234,6 @@ end
 
 
 
-function get_s_and_Uvals!(Uvals, S, GC, PWS)
-    k = n_projection_variables(PWS)
-    n = total_dim(PWS)
-
-    
-    for (j, sol) in enumerate(GC.line_hypersurface_intersections)
-        !PWS.track_report[j] && continue # skip if j-th track failed
-        @assert all(!isnan, sol) "NaN entries in intersection points: $sol"
-
-        S[j] = 1 / sol[1] # We need S[j] = s = 1 / t, where t = sol[1]
-
-         for idx in 1:n-k
-            Uvals[idx, j] = sol[idx+1] 
-        end
-    end
-
-    nothing
-end
-
 function track_projected_point(PWS::PseudoWitnessSet,p)
     tZ = deepcopy(PWS.tZ)
     track!(tZ,PWS,p)
