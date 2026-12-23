@@ -7,7 +7,8 @@ export RoutingPointsResult,
     result,
     monodromy_result
 
-import HomotopyContinuation: MonodromyOptions, UniquePoints, EndgameTracker
+import HomotopyContinuation: MonodromyOptions, UniquePoints
+import HomotopyContinuation: solutions, real_solutions, nsolutions, results
 
 @doc raw"""
     critical_points(r, S0, rhs0; kwargs...)
@@ -93,25 +94,7 @@ function _setup_monodromy_solver(
     q1 = randn(k)
     H = RoutingPointsHomotopy(∇r, p1, q1)
 
-    ### Use monodromy to the system ∇r = rhs0 where we view the right-hand side are the parameters of the system
-    trackers = [EndgameTracker(H)]
-    x₀ = zeros(ComplexF64, size(H, k))
-
-    unique_points = UniquePoints(x₀, 1;)
-
-    trace = zeros(ComplexF64, length(x₀) + 1, 3)
-    P = Vector{ComplexF64}
-    MS = HomotopyContinuation.MonodromySolver(
-        trackers,
-        HomotopyContinuation.MonodromyLoop{P}[],
-        unique_points,
-        ReentrantLock(),
-        nothing,
-        options,
-        HomotopyContinuation.MonodromyStatistics(),
-        trace,
-        ReentrantLock(),
-    )
+    MS = _monodromy_solver(H, options)
 
     #### set up start pair
     if !monodromy_at_zero
@@ -164,7 +147,7 @@ function _expand_start_solutions(
             start_pt .= start_point # reuse the buffer without modifying the supplied point
             # Newton's method on each initial guess
             try
-                pt = newton(∇r, start_pt, rhs0; max_iters = 200) |> solution
+                pt = _newton(∇r, start_pt, rhs0; max_iters = 200)[2]
                 if norm(evaluate(∇r, pt, rhs0)) < 1e-10
                     newton_success_count += 1
                     push!(new_pts, pt)
@@ -205,9 +188,8 @@ function _expand_start_solutions(
             prob = SciMLBase.ODEProblem(g, start_pt, tspan)
             sol = DE.solve(prob, reltol = 1e-6, abstol = 1e-6)
             convergence_point = last(sol.u)
-            refinement = newton(∇r, convergence_point)
-            HC.is_success(refinement) || continue # skip points for which Newton didn't converge
-            improved_point = solution(refinement)
+            converged, improved_point = _newton(∇r, convergence_point, zeros(ComplexF64, k))
+            converged || continue # skip points for which Newton didn't converge
             push!(new_pts, improved_point)
             gradient_success_count += 1                
         catch e
@@ -223,9 +205,7 @@ function _expand_start_solutions(
     isempty(new_pts) && return S0, new_pts
 
     if !monodromy_at_zero
-        start_parameters!(H, zeros(ComplexF64, length(rhs0)))
-        target_parameters!(H, rhs0)
-        S0_new_sols = HC.solve(H, new_pts) |> solutions
+        S0_new_sols = solutions(_track(H, new_pts, zeros(ComplexF64, length(rhs0)), rhs0))
         number_of_old_sols = length(S0)
         S0 = HC.unique_points([S0; S0_new_sols])
         verbose && println(
@@ -246,7 +226,7 @@ Returns a [`RoutingPointsResult`](@ref).
 """
 function _solve_and_trace(
     ∇r::RoutingGradient,
-    MS::HomotopyContinuation.MonodromySolver,
+    MS,
     H::RoutingPointsHomotopy,
     S0::AbstractVector{<:AbstractVector{<:Number}},
     rhs0::AbstractVector{<:Number},
@@ -254,17 +234,13 @@ function _solve_and_trace(
     monodromy_at_zero = false,
 )
     ### Monodromy
-    mon_result = monodromy_solve(MS, S0, rhs0, rand(UInt32))
+    mon_result = _monodromy(MS, H, S0, rhs0)
 
     ### Trace to ∇r=0
     if !monodromy_at_zero
         intermediate_rhs = randn(ComplexF64, length(rhs0))
-        start_parameters!(H, rhs0)
-        target_parameters!(H, intermediate_rhs)
-        result_intermediate = HomotopyContinuation.solve(H, solutions(mon_result))
-        start_parameters!(H, intermediate_rhs)
-        target_parameters!(H, zeros(ComplexF64, length(rhs0)))
-        result = HomotopyContinuation.solve(H, result_intermediate)
+        result_intermediate = _track(H, solutions(mon_result), rhs0, intermediate_rhs)
+        result = _track(H, solutions(result_intermediate), intermediate_rhs, zeros(ComplexF64, length(rhs0)))
         routing_points = real_solutions(result)
 
         # Make sure none of the routing points found via gradient flow are lost
@@ -279,9 +255,6 @@ function _solve_and_trace(
 end
 
 
-
-import HomotopyContinuation:
-    solutions, real_solutions, nsolutions, results, nresults
 
 @doc raw"""
     RoutingPointsResult

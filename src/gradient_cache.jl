@@ -1,10 +1,10 @@
 mutable struct GradientCache{T}
     v0::Vector{T}
     line_hypersurface_intersections::Vector{Vector{T}}
-    JsuF::HC.CompiledSystem
-    JPF::HC.CompiledSystem
-    adjoint_gradient_system::HC.CompiledSystem
-    contracted_hessian_system::HC.CompiledSystem
+    JsuF::EvaluationSystem
+    JPF::EvaluationSystem
+    adjoint_gradient_system::EvaluationSystem
+    contracted_hessian_system::EvaluationSystem
     S::Vector{T}
     X::Vector{T}
     Uvals::Matrix{T}
@@ -65,8 +65,8 @@ function compute_systems(F, n, k, B)
     end
 
     # Store each derivative block in one compiled system to avoid many tiny system evaluations.
-    JsuF = CompiledSystem(System(reduce(vcat, JsuF_exprs), variables = vars))
-    JPF = CompiledSystem(System(reduce(vcat, JPF_exprs), variables = vars))
+    JsuF = _evaluation_system(System(reduce(vcat, JsuF_exprs), variables = vars))
+    JPF = _evaluation_system(System(reduce(vcat, JPF_exprs), variables = vars))
 
     # Compile the contractions that are actually needed.  This avoids evaluating
     # full G_xx, G_xp, G_xβ and G_pβ tensors at every fibre point.
@@ -76,7 +76,7 @@ function compute_systems(F, n, k, B)
         end
     end
     adjoint_gradient_exprs = evaluate.(adjoint_gradient_exprs, Ref(β => B))
-    adjoint_gradient_system = CompiledSystem(System(
+    adjoint_gradient_system = _evaluation_system(System(
         adjoint_gradient_exprs,
         variables = [vars; λ],
     ))
@@ -104,7 +104,7 @@ function compute_systems(F, n, k, B)
         end
         evaluate(expression, β => B)
     end for a = 1:k, b = 1:k]
-    contracted_hessian_system = CompiledSystem(System(
+    contracted_hessian_system = _evaluation_system(System(
         vec(contracted_hessian_exprs),
         variables = [vars; λ; vec(xp); vec(xb)],
     ))

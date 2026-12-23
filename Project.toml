@@ -16,7 +16,7 @@ SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 
 [compat]
 Graphs = "1"
-HomotopyContinuation = "2.24"
+HomotopyContinuation = "2.24, 3"
 ImplicitPlots = "0.2.3"
 OrdinaryDiffEq = "6"
 Plots = "1.41.6"

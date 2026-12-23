@@ -17,7 +17,8 @@ import HomotopyContinuation.ModelKit.parameters
 using Reexport: @reexport
 @reexport using HomotopyContinuation
 
-include("restriction_to_line_system.jl")
+include("compat.jl")
+@static HC_V3 || include("restriction_to_line_system.jl")
 include("pseudo_witness_sets.jl")
 include("gradient_cache.jl")
 include("hypersurfaces.jl")
@@ -25,6 +26,7 @@ include("interpolation.jl")
 include("routing_functions.jl")
 include("homotopy.jl")
 include("critical_points.jl")
+@static HC_V3 && include("routing_solver_v3.jl")
 include("ode_solving.jl")
 include("regions.jl")
 include("plotting.jl")

@@ -10,7 +10,7 @@ struct RoutingFunction{TQ,TP,TC} <: HC.AbstractSystem
     projection_vars::Vector{HC.Variable}
     e::Int
     c::Vector
-    G::Union{MixedSystem, Nothing}
+    G::Union{FixedSystem, Nothing}
     ∇logprodg::Union{TP, Nothing}
     q::Expression
     ∇logqe::Union{TQ, Nothing}
@@ -60,8 +60,8 @@ function RoutingFunction(
     else
         g = Expression.(g)
         @assert ModelKit.variables(g) ⊆ projection_vars "Variables in g must match projection_vars"
-        G = System(g, variables=projection_vars) |> fixed
-        ∇logprodg = System(sum([differentiate(log(gi), projection_vars) for gi in g]), variables=projection_vars) |> fixed
+        G = _fixed_system(System(g, variables=projection_vars))
+        ∇logprodg = _fixed_system(System(sum([differentiate(log(gi), projection_vars) for gi in g]), variables=projection_vars))
         g_degree = sum(HC.degree.(g))
     end
 
@@ -75,7 +75,7 @@ function RoutingFunction(
     end
 
     q = 1 + sum((projection_vars - c) .* (projection_vars - c))
-    ∇logqe = System(differentiate(-e * log(q), projection_vars), variables = projection_vars) |> fixed
+    ∇logqe = _fixed_system(System(differentiate(-e * log(q), projection_vars), variables = projection_vars))
 
     RoutingFunction{typeof(∇logqe), typeof(∇logprodg), typeof(H[1].GC)}(H, projection_vars, e, c, G, ∇logprodg, q, ∇logqe)
 end
@@ -96,7 +96,7 @@ function Base.show(io::IO, r::RoutingFunction)
         println(io, " Summands in numerator: projected hypersurfaces of degrees [", join(degree.(r.H), ", "), "] in ambient dimension ", nvariables(r.H[1]))
     end
     if !isnothing(r.G)
-        println(io, " Additional summands in numerator: ", join(r.G.compiled.system.expressions, ", "))
+        println(io, " Additional summands in numerator: ", join(_expressions(r.G), ", "))
     end
     println(io, " Denominator: ", (r.q)^r.e)
 end

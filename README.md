@@ -20,6 +20,8 @@ julia> Pkg.add(url="https://github.com/JuliaAlgebra/ProjectedHypersurfaces.jl")
 ```
 To use the package, make sure that you have activated a Julia environment where the package is added. 
 
+The package works with HomotopyContinuation.jl v2.24 and later. It also works with the unreleased v3 (the `main` branch of HomotopyContinuation.jl, which requires Julia 1.13 or later). With v3, routing points are computed by a simpler monodromy solver that is part of this package.
+
 You can then load the package in a Julia session by running the following command:
 
 ```julia-repl

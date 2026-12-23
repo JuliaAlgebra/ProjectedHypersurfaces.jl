@@ -134,7 +134,7 @@ end
     ∇r = RoutingGradient(r)
     MS, H, S0, rhs0 = ProjectedHypersurfaces._setup_monodromy_solver(∇r)
     k = size(∇r, 2)
-    @test length(MS.trackers) == 1
+    ProjectedHypersurfaces.HC_V3 || @test length(MS.trackers) == 1
     flow_points = vec([collect(p) for p in Iterators.product(-5.0:5.0, -5.0:5.0)])
     newton_points = [10 .* p for p in flow_points]
     original_points = deepcopy((flow_points, newton_points))
@@ -589,7 +589,7 @@ end
     p = [1, 0] # point with singular witness point
 
     @test log_evaluate(h, p) |> abs < 1e-12
-    @test h.PWS.tracker.state.singular
+    @test !h.GC.fiber_regular
     @test !h.GC.fiber_valid
 
     @test all(isnan, log_gradient(h, p))

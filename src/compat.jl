@@ -1,0 +1,177 @@
+# Everything that differs between HomotopyContinuation v2 and v3 lives in this file
+# (the routing-point solver that v3 additionally needs is in `routing_solver_v3.jl`).
+
+const HC_V3 = !isdefined(HomotopyContinuation, :CompiledSystem)
+
+@static if HC_V3
+
+    const EvaluationSystem = HC.InterpretedSystem
+    const FixedSystem = HC.InterpretedSystem
+    _evaluation_system(F::System) = HC.InterpretedSystem(F)
+    _fixed_system(F::System) = HC.InterpretedSystem(F)
+    _expressions(F::FixedSystem) = expressions(F.system)
+
+    ## Witness sets
+
+    _witness_set(F, L, points) = HC.witness_set(F, L, points)
+    _witness_subspace(W) = W.slice
+    _witness_points(W) = solutions(W)
+    _decompose_witness_set(W) = HC.components(HC.decompose(W))
+    _nsingular(result) = count(HC.is_singular, HC.path_results(result))
+
+    ## Tracking of the pseudo-witness fibre
+
+    # v3 tracks symbolic systems natively, so the restriction to the line is formed by substitution.
+    struct FiberTracker{S<:System,T<:HC.Tracker}
+        system::S
+        tracker::T # reused for every fibre; retargeted before tracking
+    end
+
+    function _fiber_tracker(F::System, direction, k::Int, base_point; compile)
+        vars = ModelKit.variables(F)
+        @unique_var t p[1:k]
+        w = vars[(k+1):end]
+        restriction = [p .+ t .* direction; w]
+        expressions_on_line = [subs(f, vars => restriction) for f in expressions(F)]
+        system = System(expressions_on_line; variables = [t; w], parameters = p)
+        H = HC.ParameterHomotopy(HC.InterpretedSystem(system), base_point, base_point)
+        FiberTracker(system, HC.Tracker(H))
+    end
+
+    # Fills `dest` and `report`; returns whether all paths succeeded and ended at regular points.
+    function _track_paths!(dest, report, fiber::FiberTracker, starts, p_start, p_target)
+        HC.retarget_homotopy!(fiber.tracker.homotopy, p_start, p_target)
+        succeeded = true
+        for (i, start) in enumerate(starts)
+            r = HC.track(fiber.tracker, start)
+            ok = HC.is_success(r) && all(isfinite, r.x)
+            ok && copyto!(dest[i], r.x)
+            report[i] = ok
+            succeeded &= ok
+        end
+
+        # The tracker alone neither has an endgame (needed at singular endpoints) nor detects
+        # two paths jumping onto the same solution. `solve` does both, but is much more costly.
+        succeeded && _distinct(dest) && return (; succeeded, regular = true)
+        _track_with_solve!(dest, report, fiber, starts, p_start, p_target)
+    end
+
+    function _distinct(points; tol = 1e-8)
+        for i in eachindex(points), j in 1:(i-1)
+            norm(points[i] - points[j]) <= tol * max(1.0, norm(points[i])) && return false
+        end
+        true
+    end
+
+    function _track_with_solve!(dest, report, fiber::FiberTracker, starts, p_start, p_target)
+        result = HC.solve(
+            fiber.system,
+            [copy(s) for s in starts];
+            start_parameters = ComplexF64.(p_start),
+            target_parameters = ComplexF64.(p_target),
+            certify = :none,
+            show_progress = false,
+            threading = false,
+        )
+        succeeded = true
+        regular = true
+        for (i, r) in enumerate(HC.path_results(result))
+            x = HC.solution(r)
+            singular = HC.is_singular(r)
+            ok = (HC.is_success(r) || singular) && all(isfinite, x)
+            ok && copyto!(dest[i], x)
+            report[i] = ok
+            succeeded &= ok
+            regular &= ok && !singular
+        end
+        (; succeeded, regular)
+    end
+
+    ## Newton's method, path tracking and monodromy for the routing gradient
+    # implemented in `routing_solver_v3.jl`
+
+    _monodromy_solver(H, options) = options
+    _monodromy(options, H, S0, rhs0) = _routing_monodromy(H.∇r, S0, rhs0, options)
+    _newton(∇r, x, rhs; max_iters = 20) = _routing_newton(∇r, x, rhs; max_iters = max_iters)
+    _track(H, starts, p, q) = _routing_track_all(H.∇r, starts, ComplexF64.(p), ComplexF64.(q))
+
+else
+
+    const EvaluationSystem = HC.CompiledSystem
+    const FixedSystem = MixedSystem
+    _evaluation_system(F::System) = HC.CompiledSystem(F)
+    _fixed_system(F::System) = fixed(F)
+    _expressions(F::FixedSystem) = F.compiled.system.expressions
+
+    ## Witness sets
+
+    _witness_set(F, L, points) = WitnessSet(HC.CompiledSystem(F), L, points)
+    _witness_subspace(W) = W.L
+    _witness_points(W) = W.R isa Vector{PathResult} ? solutions(W.R) : W.R
+    _decompose_witness_set(W) = HC.decompose(W)
+    _nsingular(result) = nsingular(result)
+
+    ## Tracking of the pseudo-witness fibre
+
+    function _fiber_tracker(F::System, direction, k::Int, base_point; compile)
+        F_L = RestrictionToLineSystem(F, direction, k; compile = compile)
+        HC.EndgameTracker(Tracker(ParameterHomotopy(F_L, base_point, base_point)))
+    end
+
+    # Fills `dest` and `report`; returns whether all paths succeeded and ended at regular points.
+    function _track_paths!(dest, report, tracker, starts, p_start, p_target)
+        start_parameters!(tracker, p_start)
+        target_parameters!(tracker, p_target)
+        succeeded = true
+        regular = true
+        for (i, start) in enumerate(starts)
+            code = HC.track!(tracker, start, 1)
+            copyto!(dest[i], tracker.state.solution)
+            ok = HC.is_success(code) && all(isfinite, dest[i])
+            report[i] = ok
+            succeeded &= ok
+            regular &= ok && !tracker.state.singular
+        end
+        (; succeeded, regular)
+    end
+
+    ## Newton's method, path tracking and monodromy for the routing gradient
+
+    function _monodromy_solver(H, options)
+        ### Use monodromy to the system ∇r = rhs0 where we view the right-hand side are the parameters of the system
+        trackers = [EndgameTracker(H)]
+        x₀ = zeros(ComplexF64, size(H, 2))
+
+        unique_points = UniquePoints(x₀, 1;)
+
+        trace = zeros(ComplexF64, length(x₀) + 1, 3)
+        P = Vector{ComplexF64}
+        MS = HomotopyContinuation.MonodromySolver(
+            trackers,
+            HomotopyContinuation.MonodromyLoop{P}[],
+            unique_points,
+            ReentrantLock(),
+            nothing,
+            options,
+            HomotopyContinuation.MonodromyStatistics(),
+            trace,
+            ReentrantLock(),
+        )
+
+        MS
+    end
+
+    _monodromy(MS, H, S0, rhs0) = monodromy_solve(MS, S0, rhs0, rand(UInt32))
+
+    function _newton(∇r, x, rhs; max_iters = 20)
+        result = newton(∇r, x, rhs; max_iters = max_iters)
+        HC.is_success(result), HC.solution(result)
+    end
+
+    function _track(H, starts, p, q)
+        start_parameters!(H, p)
+        target_parameters!(H, q)
+        HC.solve(H, starts)
+    end
+
+end

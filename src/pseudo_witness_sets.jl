@@ -62,7 +62,7 @@ function PseudoWitnessSet(
         generic_witness_result = HC.solve(F, target_subspace = L_generic, start_system = start_system)
 
         # Check for singular solutions
-        if nsingular(generic_witness_result) > 0
+        if _nsingular(generic_witness_result) > 0
             @warn "Irreducible component of higher multiplicity detected in the incidence variety."
         end
 
@@ -73,13 +73,10 @@ function PseudoWitnessSet(
         end
 
         # Generic witness set (will be used for irreducible decomposition)
-        generic_witness_set = WitnessSet(CompiledSystem(F), L_generic, W_generic)
+        generic_witness_set = _witness_set(F, L_generic, W_generic)
     else
-        L_generic = generic_witness_set.L
-        W_generic = generic_witness_set.R
-        if isa(W_generic, Vector{PathResult})
-            W_generic = solutions(W_generic)
-        end
+        L_generic = _witness_subspace(generic_witness_set)
+        W_generic = _witness_points(generic_witness_set)
     end
 
     # Track the generic witness points to the pseudo-witness points
@@ -109,9 +106,6 @@ function PseudoWitnessSet(
         [t; w]
     end
 
-    # Restrict the ambient system to F([p + t * L.direction; w]) with p as the parameter.
-    F_L = RestrictionToLineSystem(F, L.direction, k; compile = compile)
-
     # Form πW (the projections of the upstairs witness points without dublicates)
     # For each unique downstairs point, keep one fiber representative in in tZ
     unique_points = UniquePoints(first(tW)[2:k+1], 1)
@@ -125,12 +119,12 @@ function PseudoWitnessSet(
         end
     end
 
-    # Set up tracker 
-    tracker = Tracker(ParameterHomotopy(F_L, L.point, L.point))
+    # Set up the tracker for F([p + t * L.direction; w]) with p as the parameter
+    tracker = _fiber_tracker(F, L.direction, k, L.point; compile = compile)
     track_report = zeros(Bool, length(tZ)) # for keeping track of which paths are successful
 
     # Return the pseudo-witness set
-    PseudoWitnessSet{typeof(F),ComplexF64,typeof(EndgameTracker(tracker))}(
+    PseudoWitnessSet{typeof(F),ComplexF64,typeof(tracker)}(
         F,
         k,
         L,
@@ -138,7 +132,7 @@ function PseudoWitnessSet(
         W,
         πW,
         tZ,
-        EndgameTracker(tracker),
+        tracker,
         track_report,
     )
 end
@@ -155,7 +149,7 @@ If several upstairs components have the same downstairs projection, only one of 
 function decompose(PWS::PseudoWitnessSet)
 
     # Numerical irreducible decomposition of the upstairs variety
-    components = HC.decompose(PWS.generic_witness_set)
+    components = _decompose_witness_set(PWS.generic_witness_set)
     
     isempty(PWS.πW) && error("Pseudo-witness set is empty.")
 
@@ -197,20 +191,7 @@ end
 
 # Helper function for tracking PWS points (also used in gradient_cache.jl)
 function _track_fiber_from!(dest, PWS::PseudoWitnessSet, starts, p_start, p_target)
-    tracker = PWS.tracker
-    start_parameters!(tracker, p_start)
-    target_parameters!(tracker, p_target)
-    succeeded = true
-    regular = true
-    for (i, start) in enumerate(starts)
-        code = HC.track!(tracker, start, 1)
-        copyto!(dest[i], tracker.state.solution)
-        ok = HC.is_success(code) && all(isfinite, dest[i])
-        PWS.track_report[i] = ok
-        succeeded &= ok
-        regular &= ok && !tracker.state.singular
-    end
-    (; succeeded, regular)
+    _track_paths!(dest, PWS.track_report, PWS.tracker, starts, p_start, p_target)
 end
 
 
