@@ -268,7 +268,8 @@ failed_info(R::GradientRoadmap) = R.failed_info
 
 Return a symbolic status code for a gradient roadmap. It can take two values:
 * `:success` if all connection attempts succeeded
-* `:partial_success` if some connection attempts failed
+* `:partial_success` if some connection attempts failed, or if a region has no routing
+  point of index 0 (which means that routing points or connections are missing)
 
 """
 return_code(R::GradientRoadmap) = R.return_code
@@ -469,6 +470,13 @@ function gradient_roadmap(
         push!(partition_critical_point_indices, @view(critical_points_indices[par]))
     end
     code = isempty(failed_info_list) ? :success : :partial_success
+
+    # The routing function vanishes on the hypersurface and at infinity, so it attains a
+    # maximum on every region. A region without one shows that something was missed.
+    if any(c -> all(j -> index_list[j] != 0, c), partition_critical_point_indices)
+        @warn "A region has no routing point of index 0: routing points or connections are missing."
+        code = :partial_success
+    end
     return GradientRoadmap(
         _regions_from_components(partition_critical_point_indices, index_list, r, crit_pts),
         r,

@@ -620,3 +620,31 @@ end
     @test [1.0, 2.0] ∉ h
     @test count(h.PWS.track_report) == 2
 end
+
+@testset "Path jumping is detected" begin
+    fibre() = [ComplexF64[1, 2], ComplexF64[1, 2], ComplexF64[3, 4]]
+
+    report = trues(3)
+    @test !ProjectedHypersurfaces._reject_jumps!(fibre(), report, falses(3))
+    @test report == [false, false, true]
+
+    # paths may meet at singular points
+    report = trues(3)
+    @test ProjectedHypersurfaces._reject_jumps!(fibre(), report, trues(3))
+    @test all(report)
+end
+
+@testset "Region without a routing point of index 0" begin
+    Random.seed!(12345)
+    @var a b x
+    F = System([x^2 + a * x + b; 2x + a], variables=[a, b, x])
+    r = RoutingFunction(ProjectedHypersurface(F, [a, b]); c=[13, 2])
+    # leave out the only maximum of one of the two regions
+    pts = [
+        [-3.9180890683992278, -6.635887940807433],
+        [13.040296300414134, 1.993819726256856],
+        [-12.339018441254076, -2.1071368134982302]
+    ]
+    roadmap = @test_logs (:warn, r"index 0") match_mode=:any gradient_roadmap(r, pts[[1]])
+    @test return_code(roadmap) == :partial_success
+end

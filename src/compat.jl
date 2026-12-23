@@ -3,6 +3,27 @@
 
 const HC_V3 = !isdefined(HomotopyContinuation, :CompiledSystem)
 
+# Two paths that end at the same regular solution indicate that the tracker jumped from one
+# path to another; anything computed from such a fibre would silently be wrong.
+function _coinciding(x, y; tol = 1e-8)
+    norm(x - y) <= tol * max(1.0, norm(x), norm(y))
+end
+
+# Mark regular paths that share their endpoint as failed. Singular endpoints are exempt,
+# since there paths do meet. Returns `false` if any path was rejected.
+function _reject_jumps!(points, report, singular)
+    jumped = false
+    for i in eachindex(points), j in 1:(i-1)
+        (singular[i] || singular[j]) && continue
+        report[i] || report[j] || continue
+        if _coinciding(points[i], points[j])
+            report[i] = report[j] = false
+            jumped = true
+        end
+    end
+    !jumped
+end
+
 @static if HC_V3
 
     const EvaluationSystem = HC.InterpretedSystem
@@ -56,9 +77,9 @@ const HC_V3 = !isdefined(HomotopyContinuation, :CompiledSystem)
         _track_with_solve!(dest, report, fiber, starts, p_start, p_target)
     end
 
-    function _distinct(points; tol = 1e-8)
+    function _distinct(points)
         for i in eachindex(points), j in 1:(i-1)
-            norm(points[i] - points[j]) <= tol * max(1.0, norm(points[i])) && return false
+            _coinciding(points[i], points[j]) && return false
         end
         true
     end
@@ -84,6 +105,8 @@ const HC_V3 = !isdefined(HomotopyContinuation, :CompiledSystem)
             succeeded &= ok
             regular &= ok && !singular
         end
+        singular_endpoints = map(HC.is_singular, HC.path_results(result))
+        succeeded &= _reject_jumps!(dest, report, singular_endpoints)
         (; succeeded, regular)
     end
 
@@ -124,6 +147,7 @@ else
         target_parameters!(tracker, p_target)
         succeeded = true
         regular = true
+        singular_endpoints = falses(length(starts))
         for (i, start) in enumerate(starts)
             code = HC.track!(tracker, start, 1)
             copyto!(dest[i], tracker.state.solution)
@@ -131,7 +155,9 @@ else
             report[i] = ok
             succeeded &= ok
             regular &= ok && !tracker.state.singular
+            singular_endpoints[i] = tracker.state.singular
         end
+        succeeded &= _reject_jumps!(dest, report, singular_endpoints)
         (; succeeded, regular)
     end
 
